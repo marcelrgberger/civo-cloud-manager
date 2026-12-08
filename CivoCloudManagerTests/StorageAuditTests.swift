@@ -376,3 +376,14 @@ struct StorageSafetyRegressionTests {
     }
 
 }
+
+@Suite("Recovered backup capacity")
+struct RecoveredBackupCapacityTests {
+    @Test("Recovery rounds up in decimal GB with ten percent headroom", arguments: [
+        (Int64(0), 500), (1, 500), (450_000_000_000, 500),
+        (455_000_000_000, 1000), (501_000_000_000, 1000), (1_000_000_000_000, 1500)
+    ])
+    func capacity(input: (Int64, Int)) {
+        #expect(ObjectStorePauseService.recoveredCapacity(bytes: input.0) == input.1)
+    }
+}
