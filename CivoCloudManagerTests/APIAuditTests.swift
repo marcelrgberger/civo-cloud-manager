@@ -176,3 +176,61 @@ struct DNSOwnershipVerificationTests {
         if result == "pending" { #expect(vm.domains.first?.verificationRecordValue == "refreshed") }
     }
 }
+
+@Suite("Node pod metrics")
+struct NodePodMetricsTests {
+    @Test("Node metrics join pod identity by namespace and name")
+    func scopedMetrics() throws {
+        let decoder = JSONDecoder()
+        let pods = try decoder.decode(K8sPodList.self, from: Data(#"{"items":[{"metadata":{"namespace":"first","name":"worker"}}]}"#.utf8))
+        let metrics = try decoder.decode(K8sPodMetricsList.self, from: Data(#"{"items":[{"metadata":{"namespace":"first","name":"worker"}},{"metadata":{"namespace":"other","name":"worker"}},{"metadata":{"namespace":"first","name":"gone"}},{"metadata":{}}]}"#.utf8))
+        let selected = metrics.filtered(to: pods)
+        #expect(selected.items.count == 1)
+        #expect(selected.items.first?.metadata.namespace == "first")
+        #expect(metrics.filtered(to: K8sPodList(items: [])).items.isEmpty)
+    }
+}
+
+@Suite("Ephemeral command lifecycle")
+struct EphemeralCommandTests {
+    @Test("Every created job is cleaned up and failures stay failures", arguments: ["success", "failed", "timeout", "read-error", "cancel", "cleanup-error"])
+    func lifecycle(mode: String) async throws {
+        let deleted = OSAllocatedUnfairLock(initialState: [String]())
+        let created = OSAllocatedUnfairLock(initialState: "")
+        let runner = K8sCommandJob(execute: { path, method, body in
+            if method == "POST" {
+                let json = try JSONSerialization.jsonObject(with: Data(body!.utf8)) as! [String: Any]
+                let metadata = json["metadata"] as! [String: Any]
+                let name = metadata["name"] as! String
+                created.withLock { $0 = name }
+                #expect((json["spec"] as? [String: Any])?["activeDeadlineSeconds"] as? Int == 60)
+                return Data("{}".utf8)
+            }
+            if method == "DELETE" {
+                deleted.withLock { $0.append(path) }
+                if mode == "cleanup-error" { throw URLError(.cannotConnectToHost) }
+                return Data("{}".utf8)
+            }
+            if mode == "read-error" { throw URLError(.cannotConnectToHost) }
+            if mode == "cancel" { throw CancellationError() }
+            if path.hasSuffix("/log") { return Data("ok".utf8) }
+            if path.contains("/pods?") { return Data(#"{"items":[{"metadata":{"name":"job-pod"}}]}"#.utf8) }
+            if mode == "failed" { return Data(#"{"status":{"failed":1}}"#.utf8) }
+            if mode == "timeout" { return Data(#"{"status":{}}"#.utf8) }
+            return Data(#"{"status":{"succeeded":1}}"#.utf8)
+        }, wait: {})
+        do {
+            let output = try await runner.run(namespace: "audit", image: "alpine:3.22", command: ["echo", "ok"])
+            #expect(mode == "success")
+            #expect(output == "ok")
+        } catch {
+            #expect(mode != "success")
+            if mode == "cancel" { #expect(error is CancellationError) }
+            if mode == "failed", case K8sAPIError.commandFailed = error {} else if mode == "failed" { Issue.record("Expected command failure") }
+            if mode == "timeout", case K8sAPIError.commandTimedOut = error {} else if mode == "timeout" { Issue.record("Expected timeout") }
+        }
+        let name = created.withLock { $0 }
+        #expect(!name.isEmpty)
+        #expect(deleted.withLock { $0 } == ["/apis/batch/v1/namespaces/audit/jobs/\(name)?propagationPolicy=Background"])
+    }
+}
