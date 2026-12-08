@@ -53,13 +53,25 @@ final class S3Client: Sendable {
         return try await request(method: "GET", bucket: bucket, path: "/\(key)")
     }
 
+    static let maximumCopyBytes = 64 * 1024 * 1024
+
+    static func validateCopySizes(_ objects: [S3Object]) throws {
+        guard objects.allSatisfy({ $0.size >= 0 && $0.size <= maximumCopyBytes }) else {
+            throw S3Error.copySizeLimit
+        }
+    }
+
     func copyObject(bucket: String, key: String, to destination: S3Client, destinationBucket: String, destinationKey: String) async throws -> Int {
         let (_, response) = try await rawRequest(method: "HEAD", bucket: bucket, path: "/\(key)")
+        guard let size = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init), size >= 0 else {
+            throw S3Error.invalidResponse
+        }
+        guard size <= Self.maximumCopyBytes else { throw S3Error.copySizeLimit }
         // Override only the transport header so URLSession keeps compressed object bytes intact.
         let query = response.value(forHTTPHeaderField: "Content-Encoding") == nil ? "" : "response-content-encoding=identity"
         let precondition = response.value(forHTTPHeaderField: "ETag").map { ["if-match": $0] } ?? [:]
-        let (data, _) = try await rawRequest(method: "GET", bucket: bucket, path: "/\(key)", query: query, metadata: precondition)
-        if let size = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init), data.count != size {
+        let (data, _) = try await rawRequest(method: "GET", bucket: bucket, path: "/\(key)", query: query, metadata: precondition, maximumResponseBytes: Self.maximumCopyBytes)
+        if data.count != size {
             throw S3Error.invalidResponse
         }
         let preserved = Set(["content-type", "content-encoding", "cache-control", "content-disposition", "content-language", "expires", "x-amz-website-redirect-location"])
@@ -106,7 +118,7 @@ final class S3Client: Sendable {
         return data
     }
 
-    private func rawRequest(method: String, bucket: String, path: String, query: String = "", body: Data? = nil, contentType: String? = nil, metadata: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+    private func rawRequest(method: String, bucket: String, path: String, query: String = "", body: Data? = nil, contentType: String? = nil, metadata: [String: String] = [:], maximumResponseBytes: Int? = nil) async throws -> (Data, HTTPURLResponse) {
         let host = endpoint.replacingOccurrences(of: "https://", with: "")
         let rawPath = "/\(bucket)\(path)"
         // Encode path for the HTTP URL (preserve /)
@@ -171,7 +183,23 @@ final class S3Client: Sendable {
 
         request.setValue("AWS4-HMAC-SHA256 Credential=\(accessKey)/\(scope), SignedHeaders=\(signedHeaders), Signature=\(signature)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        if let maximumResponseBytes {
+            let (bytes, streamedResponse) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            guard streamedResponse.expectedContentLength <= maximumResponseBytes else { throw S3Error.copySizeLimit }
+            var buffer = Data()
+            for try await byte in bytes {
+                guard buffer.count < maximumResponseBytes else { throw S3Error.copySizeLimit }
+                buffer.append(byte)
+                if buffer.count % 65536 == 0 { try Task.checkCancellation() }
+            }
+            data = buffer
+            response = streamedResponse
+        } else {
+            (data, response) = try await session.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw S3Error.invalidResponse
         }
@@ -309,12 +337,14 @@ enum S3XMLParser {
 // MARK: - Errors
 
 enum S3Error: LocalizedError {
+    case copySizeLimit
     case invalidURL(String)
     case invalidResponse
     case httpError(Int, String)
 
     var errorDescription: String? {
         switch self {
+        case .copySizeLimit: return String(localized: "Pause and restore support objects up to 64 MiB each. No source data was deleted. Use an external S3 transfer tool for larger objects.")
         case .invalidURL(let url): return "Invalid S3 URL: \(url)"
         case .invalidResponse: return "Invalid S3 response"
         case .httpError(let code, let msg): return "S3 error (\(code)): \(msg)"

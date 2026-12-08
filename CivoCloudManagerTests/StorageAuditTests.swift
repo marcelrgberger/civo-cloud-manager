@@ -20,6 +20,54 @@ private final class StorageAuditStub: URLProtocol, @unchecked Sendable {
 
 @Suite("Storage safety regression", .serialized)
 struct StorageSafetyRegressionTests {
+    @Test("Oversized object copies stop at HEAD without downloading or uploading")
+    func refusesOversizedCopy() async throws {
+        let methods = OSAllocatedUnfairLock(initialState: [String]())
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StorageAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); StorageAuditStub.responseHeaders.withLock { $0 = [:] } }
+        StorageAuditStub.responseHeaders.withLock { $0 = ["Content-Length": "67108865"] }
+        StorageAuditStub.handler.withLock { handler in
+            handler = { request in
+                methods.withLock { $0.append(request.httpMethod!) }
+                return (200, Data())
+            }
+        }
+        let source = S3Client(endpoint: "source.invalid", accessKey: "source", secretKey: "test", session: session)
+        do {
+            _ = try await source.copyObject(bucket: "source", key: "large", to: source, destinationBucket: "vault", destinationKey: "large")
+            Issue.record("Expected object size refusal")
+        } catch S3Error.copySizeLimit { }
+        #expect(methods.withLock { $0 } == ["HEAD"])
+    }
+
+    @Test("A response that grows beyond HEAD is capped without uploading")
+    func refusesGrowingCopy() async throws {
+        let uploads = OSAllocatedUnfairLock(initialState: 0)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StorageAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); StorageAuditStub.responseHeaders.withLock { $0 = [:] } }
+        StorageAuditStub.handler.withLock { handler in
+            handler = { request in
+                if request.httpMethod == "HEAD" {
+                    StorageAuditStub.responseHeaders.withLock { $0 = ["Content-Length": "1"] }
+                    return (200, Data())
+                }
+                StorageAuditStub.responseHeaders.withLock { $0 = [:] }
+                if request.httpMethod == "PUT" { uploads.withLock { $0 += 1 }; return (200, Data()) }
+                return (200, Data(repeating: 65, count: S3Client.maximumCopyBytes + 1))
+            }
+        }
+        let source = S3Client(endpoint: "source.invalid", accessKey: "source", secretKey: "test", session: session)
+        do {
+            _ = try await source.copyObject(bucket: "source", key: "growing", to: source, destinationBucket: "vault", destinationKey: "growing")
+            Issue.record("Expected streaming limit refusal")
+        } catch S3Error.copySizeLimit { }
+        #expect(uploads.withLock { $0 } == 0)
+    }
+
     @Test("Vault names isolate accounts and regions while protecting legacy vaults")
     func scopedVaultNames() {
         let first = ObjectStorePauseService.newVaultName(credentialID: "first", region: "LON1")
@@ -130,7 +178,7 @@ struct StorageSafetyRegressionTests {
     }
     @Test("Object copies preserve content headers and user metadata", arguments: [false, true])
     func copiesMetadata(encoded: Bool) async throws {
-        let metadata = ["Content-Type": "text/plain; charset=utf-8", "Cache-Control": "max-age=3600", "Content-Disposition": "inline", "x-amz-meta-owner": "example"].merging(encoded ? ["Content-Encoding": "gzip"] : [:]) { _, new in new }
+        let metadata = ["Content-Length": "5", "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "max-age=3600", "Content-Disposition": "inline", "x-amz-meta-owner": "example"].merging(encoded ? ["Content-Encoding": "gzip"] : [:]) { _, new in new }
         let getQuery = OSAllocatedUnfairLock<String?>(initialState: nil)
         let upload = OSAllocatedUnfairLock<URLRequest?>(initialState: nil)
         let config = URLSessionConfiguration.ephemeral
@@ -314,7 +362,7 @@ struct StorageSafetyRegressionTests {
         #expect(vm.saveError == nil)
     }
 
-    @Test("Pause preserves the original when metadata fails or a backup already exists", arguments: ["manifest", "backup", "changed", "prefixed", "vault"])
+    @Test("Pause preserves the original when metadata fails or a backup already exists", arguments: ["manifest", "backup", "changed", "prefixed", "vault", "large"])
     func recordsBackupBeforeDelete(failure: String) async throws {
         let backupExists = failure == "backup"
         let vaultReads = OSAllocatedUnfairLock(initialState: 0)
@@ -328,6 +376,8 @@ struct StorageSafetyRegressionTests {
         defer { session.invalidateAndCancel() }
         StorageAuditStub.handler.withLock { handler in
             handler = { request in
+                StorageAuditStub.responseHeaders.withLock { $0 = request.httpMethod == "HEAD" ? ["Content-Length": "1"] : [:] }
+                if request.httpMethod == "HEAD" { return (200, Data()) }
                 let path = request.url!.path
                 if request.httpMethod != "GET" {
                     mutations.withLock { $0.append("\(request.httpMethod!) \(path)") }
@@ -339,6 +389,9 @@ struct StorageSafetyRegressionTests {
                 }
                 if path == "/v2/objectstore/credentials/vault-key" {
                     return (200, Data(#"{"id":"vault-key","access_key_id":"test","secret_access_key_id":"test"}"#.utf8))
+                }
+                if failure == "large", path == "/photos" {
+                    return (200, Data("<ListBucketResult><Contents><Key>large</Key><Size>67108865</Size></Contents></ListBucketResult>".utf8))
                 }
                 if failure == "prefixed" {
                     if path == "/photos" { return (200, Data("<ListBucketResult><Contents><Key>paused/photos/file</Key><Size>1</Size></Contents></ListBucketResult>".utf8)) }
@@ -365,9 +418,10 @@ struct StorageSafetyRegressionTests {
         let credential = CivoObjectStoreCredential(id: "original-key", name: nil, accessKeyId: "test", secretAccessKeyId: "test", status: nil, suspended: nil)
         do { try await service.pauseStore(store, credential: credential) { _ in }; Issue.record("Expected manifest failure") }
         catch S3Error.httpError(400, _) { }
+        catch S3Error.copySizeLimit { #expect(failure == "large") }
         catch is PauseError { #expect(failure == "backup" || failure == "changed" || failure == "vault") }
         catch { Issue.record("Unexpected failure: \(error)") }
-        if backupExists || failure == "vault" {
+        if backupExists || failure == "vault" || failure == "large" {
             #expect(mutations.withLock { $0 }.isEmpty)
         } else if failure == "manifest" || failure == "prefixed" {
             #expect(mutations.withLock { $0 }.contains("PUT /civo-cloud-manager/paused/manifest.json"))
