@@ -6,59 +6,72 @@ final class S3Client: Sendable {
     let accessKey: String
     let secretKey: String
     let region: String
+    private let session: URLSession
 
-    init(endpoint: String, accessKey: String, secretKey: String, region: String = "fra1") {
+    init(endpoint: String, accessKey: String, secretKey: String, region: String = "fra1", session: URLSession = DemoNetwork.sharedSession) {
         self.endpoint = endpoint.hasPrefix("https://") ? endpoint : "https://\(endpoint)"
         self.accessKey = accessKey
         self.secretKey = secretKey
         self.region = region
+        self.session = session
     }
 
     // MARK: - S3 Operations
 
     func listObjects(bucket: String, prefix: String = "", delimiter: String = "/") async throws -> S3ListResult {
-        var queryParams = [
-            ("delimiter", delimiter),
-            ("list-type", "2")
-        ]
-        if !prefix.isEmpty {
-            queryParams.append(("prefix", prefix))
-        }
-        let query = queryParams
-            .sorted { $0.0 < $1.0 }
-            .map { "\(uriEncode($0.0))=\(uriEncode($0.1))" }
-            .joined(separator: "&")
-        let data = try await request(method: "GET", bucket: bucket, path: "/", query: query)
-        return try S3XMLParser.parseListResult(data)
+        var objects: [S3Object] = []
+        var prefixes: [String] = []
+        var seenKeys = Set<String>()
+        var seenPrefixes = Set<String>()
+        var seenTokens = Set<String>()
+        var continuationToken: String?
+        repeat {
+            try Task.checkCancellation()
+            var params = [("list-type", "2"), ("prefix", prefix)]
+            if !delimiter.isEmpty { params.append(("delimiter", delimiter)) }
+            if let continuationToken { params.append(("continuation-token", continuationToken)) }
+            let query = params.sorted { $0.0 < $1.0 }
+                .map { "\(uriEncode($0.0))=\(uriEncode($0.1))" }.joined(separator: "&")
+            let data = try await request(method: "GET", bucket: bucket, path: "/", query: query)
+            let page = try S3XMLParser.parseListResult(data)
+            try Task.checkCancellation()
+            objects += page.objects.filter { seenKeys.insert($0.key).inserted }
+            prefixes += page.commonPrefixes.filter { seenPrefixes.insert($0).inserted }
+            continuationToken = page.nextContinuationToken
+            if let continuationToken, !seenTokens.insert(continuationToken).inserted {
+                throw S3Error.invalidResponse
+            }
+        } while continuationToken != nil
+        return S3ListResult(objects: objects, commonPrefixes: prefixes, nextContinuationToken: nil)
     }
 
     func listAllObjects(bucket: String, prefix: String) async throws -> [S3Object] {
-        var allObjects: [S3Object] = []
-        var continuationToken: String?
-
-        repeat {
-            var queryParams = [
-                ("list-type", "2"),
-                ("prefix", prefix)
-            ]
-            if let token = continuationToken {
-                queryParams.append(("continuation-token", token))
-            }
-            let query = queryParams
-                .sorted { $0.0 < $1.0 }
-                .map { "\(uriEncode($0.0))=\(uriEncode($0.1))" }
-                .joined(separator: "&")
-            let data = try await request(method: "GET", bucket: bucket, path: "/", query: query)
-            let parsed = try S3XMLParser.parseListResult(data)
-            allObjects.append(contentsOf: parsed.objects)
-            continuationToken = parsed.nextContinuationToken
-        } while continuationToken != nil
-
-        return allObjects
+        try await listObjects(bucket: bucket, prefix: prefix, delimiter: "").objects
     }
 
     func downloadObject(bucket: String, key: String) async throws -> Data {
         return try await request(method: "GET", bucket: bucket, path: "/\(key)")
+    }
+
+    func copyObject(bucket: String, key: String, to destination: S3Client, destinationBucket: String, destinationKey: String) async throws -> Int {
+        let (_, response) = try await rawRequest(method: "HEAD", bucket: bucket, path: "/\(key)")
+        // Override only the transport header so URLSession keeps compressed object bytes intact.
+        let query = response.value(forHTTPHeaderField: "Content-Encoding") == nil ? "" : "response-content-encoding=identity"
+        let precondition = response.value(forHTTPHeaderField: "ETag").map { ["if-match": $0] } ?? [:]
+        let (data, _) = try await rawRequest(method: "GET", bucket: bucket, path: "/\(key)", query: query, metadata: precondition)
+        if let size = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init), data.count != size {
+            throw S3Error.invalidResponse
+        }
+        let preserved = Set(["content-type", "content-encoding", "cache-control", "content-disposition", "content-language", "expires", "x-amz-website-redirect-location"])
+        var metadata: [String: String] = [:]
+        for (name, value) in response.allHeaderFields {
+            guard let name = name as? String, let value = value as? String else { continue }
+            let key = name.lowercased()
+            if preserved.contains(key) || key.hasPrefix("x-amz-meta-") { metadata[key] = value }
+        }
+        try Task.checkCancellation()
+        let _ = try await destination.rawRequest(method: "PUT", bucket: destinationBucket, path: "/\(destinationKey)", body: data, contentType: metadata.removeValue(forKey: "content-type"), metadata: metadata)
+        return data.count
     }
 
     func headObject(bucket: String, key: String) async throws -> (size: Int, contentType: String) {
@@ -81,6 +94,7 @@ final class S3Client: Sendable {
 
     func deleteObjects(bucket: String, keys: [String]) async throws {
         for key in keys {
+            try Task.checkCancellation()
             try await deleteObject(bucket: bucket, key: key)
         }
     }
@@ -92,7 +106,7 @@ final class S3Client: Sendable {
         return data
     }
 
-    private func rawRequest(method: String, bucket: String, path: String, query: String = "", body: Data? = nil, contentType: String? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func rawRequest(method: String, bucket: String, path: String, query: String = "", body: Data? = nil, contentType: String? = nil, metadata: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         let host = endpoint.replacingOccurrences(of: "https://", with: "")
         let rawPath = "/\(bucket)\(path)"
         // Encode path for the HTTP URL (preserve /)
@@ -106,6 +120,8 @@ final class S3Client: Sendable {
 
         let now = Date()
         let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.calendar = Calendar(identifier: .gregorian)
         dateFormatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         dateFormatter.timeZone = TimeZone(identifier: "UTC")
         let amzDate = dateFormatter.string(from: now)
@@ -129,6 +145,8 @@ final class S3Client: Sendable {
             request.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
         }
 
+        for (name, value) in metadata { request.setValue(value, forHTTPHeaderField: name) }
+
         // Canonical URI: SigV4-encode each path segment
         let canonicalURI = rawPath.components(separatedBy: "/")
             .map { uriEncode($0) }
@@ -138,15 +156,11 @@ final class S3Client: Sendable {
         let canonicalQuery = query
 
         // AWS Signature V4
-        let signedHeaders: String
-        let canonicalHeaders: String
-        if body != nil {
-            signedHeaders = "content-length;content-type;host;x-amz-content-sha256;x-amz-date"
-            canonicalHeaders = "content-length:\(payload.count)\ncontent-type:\(contentType ?? "application/octet-stream")\nhost:\(host)\nx-amz-content-sha256:\(payloadHash)\nx-amz-date:\(amzDate)\n"
-        } else {
-            signedHeaders = "host;x-amz-content-sha256;x-amz-date"
-            canonicalHeaders = "host:\(host)\nx-amz-content-sha256:\(payloadHash)\nx-amz-date:\(amzDate)\n"
-        }
+        let headers = (request.allHTTPHeaderFields ?? [:]).map { name, value in
+            (name.lowercased(), value.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " "))
+        }.sorted { $0.0 < $1.0 }
+        let signedHeaders = headers.map { $0.0 }.joined(separator: ";")
+        let canonicalHeaders = headers.map { "\($0.0):\($0.1)\n" }.joined()
         let canonicalRequest = "\(method)\n\(canonicalURI)\n\(canonicalQuery)\n\(canonicalHeaders)\n\(signedHeaders)\n\(payloadHash)"
 
         let scope = "\(dateStamp)/\(region)/s3/aws4_request"
@@ -157,7 +171,7 @@ final class S3Client: Sendable {
 
         request.setValue("AWS4-HMAC-SHA256 Credential=\(accessKey)/\(scope), SignedHeaders=\(signedHeaders), Signature=\(signature)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await DemoNetwork.sharedSession.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw S3Error.invalidResponse
         }
@@ -226,57 +240,69 @@ struct S3Object: Identifiable, Sendable {
 
 enum S3XMLParser {
     static func parseListResult(_ data: Data) throws -> S3ListResult {
-        guard let xml = String(data: data, encoding: .utf8) else {
+        let parser = XMLParser(data: data)
+        let delegate = ListParser()
+        parser.delegate = delegate
+        parser.shouldResolveExternalEntities = false
+        guard parser.parse(), delegate.hasRoot, !delegate.invalid,
+              !delegate.isTruncated || delegate.token != nil else {
             throw S3Error.invalidResponse
         }
+        return S3ListResult(objects: delegate.objects, commonPrefixes: delegate.prefixes, nextContinuationToken: delegate.token)
+    }
 
+    private final class ListParser: NSObject, XMLParserDelegate {
         var objects: [S3Object] = []
         var prefixes: [String] = []
+        var token: String?
+        var isTruncated = false
+        var hasRoot = false
+        var invalid = false
+        private var elements: [String] = []
+        private var text = ""
+        private var key: String?
+        private var size: Int?
+        private var modified = ""
 
-        // Parse <Contents> elements
-        let contentPattern = "<Contents>([\\s\\S]*?)</Contents>"
-        let contentRegex = try NSRegularExpression(pattern: contentPattern)
-        let matches = contentRegex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml))
-        for match in matches {
-            let content = String(xml[Range(match.range(at: 1), in: xml)!])
-            let key = extractXMLValue(content, tag: "Key") ?? ""
-            let size = Int(extractXMLValue(content, tag: "Size") ?? "0") ?? 0
-            let lastModified = extractXMLValue(content, tag: "LastModified") ?? ""
-            if !key.hasSuffix("/") {
-                objects.append(S3Object(key: key, size: size, lastModified: lastModified))
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+            if elements.isEmpty { hasRoot = elementName == "ListBucketResult" }
+            elements.append(elementName)
+            text = ""
+            if elementName == "Contents" { key = nil; size = nil; modified = "" }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            guard let value = String(data: CDATABlock, encoding: .utf8) else { invalid = true; return }
+            text += value
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+            let parent = elements.dropLast().last
+            if parent == "Contents" {
+                switch elementName {
+                case "Key": key = text
+                case "Size": size = Int(text)
+                case "LastModified": modified = text
+                default: break
+                }
+            } else if parent == "CommonPrefixes", elementName == "Prefix" {
+                prefixes.append(text)
+            } else if parent == "ListBucketResult" {
+                switch elementName {
+                case "NextContinuationToken": token = text.isEmpty ? nil : text
+                case "IsTruncated": isTruncated = text == "true"
+                case "Contents":
+                    if let key, !key.isEmpty, let size, size >= 0 {
+                        objects.append(S3Object(key: key, size: size, lastModified: modified))
+                    } else { invalid = true }
+                default: break
+                }
             }
+            elements.removeLast()
+            text = ""
         }
-
-        // Parse <CommonPrefixes><Prefix>
-        let prefixPattern = "<CommonPrefixes>\\s*<Prefix>(.*?)</Prefix>"
-        let prefixRegex = try NSRegularExpression(pattern: prefixPattern)
-        let prefixMatches = prefixRegex.matches(in: xml, range: NSRange(xml.startIndex..., in: xml))
-        for match in prefixMatches {
-            let prefix = String(xml[Range(match.range(at: 1), in: xml)!])
-            prefixes.append(prefix)
-        }
-
-        // Parse pagination token
-        let nextToken = extractXMLValue(xml, tag: "NextContinuationToken")
-
-        return S3ListResult(objects: objects, commonPrefixes: prefixes, nextContinuationToken: nextToken)
-    }
-
-    private static func extractXMLValue(_ xml: String, tag: String) -> String? {
-        let pattern = "<\(tag)>(.*?)</\(tag)>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators),
-              let match = regex.firstMatch(in: xml, range: NSRange(xml.startIndex..., in: xml)),
-              let range = Range(match.range(at: 1), in: xml) else { return nil }
-        return decodeXMLEntities(String(xml[range]))
-    }
-
-    private static func decodeXMLEntities(_ string: String) -> String {
-        string
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&apos;", with: "'")
     }
 }
 

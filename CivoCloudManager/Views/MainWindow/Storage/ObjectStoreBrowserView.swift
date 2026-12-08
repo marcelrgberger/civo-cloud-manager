@@ -255,7 +255,7 @@ struct ObjectStoreBrowserView: View {
             for prefix in result.commonPrefixes {
                 browserItems.append(BrowserItem(id: prefix, name: folderName(prefix), isFolder: true, size: 0, key: prefix))
             }
-            for obj in result.objects {
+            for obj in result.objects where !obj.key.hasSuffix("/") {
                 browserItems.append(BrowserItem(id: obj.key, name: obj.name, isFolder: false, size: obj.size, key: obj.key))
             }
             items = browserItems

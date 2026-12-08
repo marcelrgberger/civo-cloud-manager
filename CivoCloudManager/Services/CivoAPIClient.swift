@@ -159,6 +159,17 @@ final class CivoAPIClient: Sendable {
         self.diagnostic = diagnostic
     }
 
+    var region: String { settingsRegion() }
+    var account: CivoAccount { CivoAccount(apiKey: settingsAPIKey()) }
+
+    /// Keeps a multi-request operation on the account and region it started with.
+    func scoped(apiKey: String? = nil, region: String? = nil) -> CivoAPIClient {
+        let key = apiKey ?? settingsAPIKey()
+        let region = region ?? settingsRegion()
+        return CivoAPIClient(session: session, sensitiveSession: sensitiveSession,
+                             settingsAPIKey: { key }, settingsRegion: { region }, diagnostic: diagnostic)
+    }
+
     // MARK: - Public API
 
     /// GET raw string response from the API.
