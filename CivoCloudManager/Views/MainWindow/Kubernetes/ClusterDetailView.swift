@@ -7,7 +7,7 @@ struct ClusterDetailView: View {
     @State private var showDeleteConfirmation = false
     @State private var appeared = false
     /// The pool whose labels are edited, with the cluster, account and region it was loaded from.
-    @State private var editingLabels: (pool: CivoNodePool, target: KubernetesNodePoolTarget)?
+    @State private var editingLabels: (pool: CivoNodePoolSpec, target: KubernetesNodePoolTarget)?
 
     private var totalNodes: Int {
         cluster.pools?.reduce(0) { $0 + ($1.count ?? 0) } ?? cluster.numTargetNodes ?? 0
@@ -878,7 +878,11 @@ struct ClusterDetailView: View {
                     Spacer()
                     if vm.isK8sConnected, let account = vm.selectedClusterAccount {
                         Button {
-                            editingLabels = (pool, KubernetesNodePoolTarget(
+                            guard let configuration = CivoNodePoolSpec(pool, requested: cluster.requiredPools?.first(where: { $0.id == pool.id })) else {
+                                vm.error = KubernetesNodePoolError.poolStateUnknown(pool.id).message
+                                return
+                            }
+                            editingLabels = (configuration, KubernetesNodePoolTarget(
                                 clusterId: cluster.id, clusterName: cluster.name, region: vm.selectedClusterRegion, account: account
                             ))
                         } label: {
