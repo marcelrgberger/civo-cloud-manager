@@ -29,7 +29,11 @@ final class NetworkViewModel {
     private(set) var rulesAccount: CivoAccount?
 
     private let networkService = CivoNetworkService()
-    private let firewallService = CivoFirewallService()
+    private let firewallService: CivoFirewallService
+
+    init(firewallService: CivoFirewallService = CivoFirewallService()) {
+        self.firewallService = firewallService
+    }
     private let loadBalancerService = CivoLoadBalancerService()
 
     /// Counts refreshes, so only the answer to the latest one is shown.
@@ -152,7 +156,13 @@ final class NetworkViewModel {
         }
     }
 
-    func createRule(_ firewallId: String, body: sending [String: Any]) async -> Bool {
+    func createRule(_ firewallId: String, draft: FirewallRuleDraft, action: String) async -> Bool {
+        if let problem = draft.problem {
+            saveError = problem.message
+            return false
+        }
+        var body = draft.requestBody(region: CivoConfig.shared.region)
+        body["action"] = action
         isSaving = true
         saveError = nil
         defer { isSaving = false }

@@ -4,13 +4,8 @@ struct CreateRuleView: View {
     @Bindable var vm: NetworkViewModel
     let firewallId: String
 
-    @State private var proto = "tcp"
-    @State private var startPort = ""
-    @State private var endPort = ""
-    @State private var cidr = "0.0.0.0/0"
-    @State private var direction = "ingress"
+    @State private var draft = FirewallRuleDraft(proto: "tcp", startPort: "", cidr: "0.0.0.0/0", direction: "ingress")
     @State private var action = "allow"
-    @State private var label = ""
 
     private let protocols = FirewallRuleDraft.protocols
     private let directions = FirewallRuleDraft.directions
@@ -19,19 +14,19 @@ struct CreateRuleView: View {
     var body: some View {
         Form {
             Section("Rule Details") {
-                Picker("Protocol", selection: $proto) {
+                Picker("Protocol", selection: $draft.proto) {
                     ForEach(protocols, id: \.self) { Text($0) }
                 }
-                TextField("Start Port", text: $startPort)
+                TextField("Start Port", text: $draft.startPort)
                     .help("e.g. 80, 443, 6443")
-                TextField("End Port (optional)", text: $endPort)
+                TextField("End Port (optional)", text: $draft.endPort)
                     .help("Leave empty for single port")
-                TextField("CIDR", text: $cidr)
+                TextField("CIDR", text: $draft.cidr)
                     .help("e.g. 0.0.0.0/0 for all, or 10.0.0.1/32 for single IP")
             }
 
             Section("Direction & Action") {
-                Picker("Direction", selection: $direction) {
+                Picker("Direction", selection: $draft.direction) {
                     ForEach(directions, id: \.self) { Text($0) }
                 }
                 Picker("Action", selection: $action) {
@@ -40,7 +35,11 @@ struct CreateRuleView: View {
             }
 
             Section("Label") {
-                TextField("Label (optional)", text: $label)
+                TextField("Label (optional)", text: $draft.label)
+            }
+
+            if let problem = draft.problem {
+                Section { Text(problem.message).foregroundStyle(.secondary) }
             }
 
             if let error = vm.saveError {
@@ -59,22 +58,12 @@ struct CreateRuleView: View {
                 Button("Create") {
                     Task { await create() }
                 }
-                .disabled(startPort.isEmpty || cidr.isEmpty || vm.isSaving)
+                .disabled(draft.problem != nil || vm.isSaving)
             }
         }
     }
 
     private func create() async {
-        var body: [String: Any] = [
-            "protocol": proto,
-            "start_port": startPort,
-            "cidr": [cidr],
-            "direction": direction,
-            "action": action,
-            "region": CivoConfig.shared.region,
-        ]
-        if !endPort.isEmpty { body["end_port"] = endPort }
-        if !label.isEmpty { body["label"] = label }
-        _ = await vm.createRule(firewallId, body: body)
+        _ = await vm.createRule(firewallId, draft: draft, action: action)
     }
 }

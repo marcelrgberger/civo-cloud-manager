@@ -4,11 +4,12 @@ import os
 @testable import CivoCloudManager
 
 private final class ResourceAuditStub: URLProtocol, @unchecked Sendable {
-    static let handler = OSAllocatedUnfairLock<(@Sendable (URLRequest) -> (Int, Data))?>(initialState: nil)
+    static let handlers = OSAllocatedUnfairLock<[String: @Sendable (URLRequest) -> (Int, Data)]>(initialState: [:])
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let response = Self.handler.withLock { $0 }!(request)
+        let handler = Self.handlers.withLock { $0[request.value(forHTTPHeaderField: "X-Audit-Scope") ?? ""] }!
+        let response = handler(request)
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: response.0, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: response.1)
         client?.urlProtocolDidFinishLoading(self)
@@ -23,12 +24,17 @@ struct DatabaseCreationValidationTests {
     func validatesCatalogue(selection: String) async throws {
         let region = OSAllocatedUnfairLock(initialState: "LON1")
         let posts = OSAllocatedUnfairLock(initialState: 0)
+        let stubID = UUID().uuidString
         let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
         config.protocolClasses = [ResourceAuditStub.self]
         let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-        ResourceAuditStub.handler.withLock { handler in
-            handler = { request in
+        defer {
+            session.invalidateAndCancel()
+            ResourceAuditStub.handlers.withLock { $0[stubID] = nil }
+        }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
                 if request.httpMethod == "POST" {
                     posts.withLock { $0 += 1 }
                     if selection == "changed-during-post" { region.withLock { $0 = "NYC1" } }
@@ -95,5 +101,41 @@ struct DNSPastedInputTests {
         draft.recordType = "TXT"
         draft.value = "  keep spaces  "
         #expect(try draft.requestBody()["value"] as? String == "  keep spaces  ")
+    }
+}
+
+@Suite("Firewall creation validation", .serialized)
+@MainActor
+struct FirewallCreationValidationTests {
+    @Test("Invalid drafts never send a firewall request", arguments: ["cidr", "port", "label"])
+    func rejectsInvalidDraft(failure: String) async {
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            ResourceAuditStub.handlers.withLock { $0[stubID] = nil }
+        }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { _ in
+                calls.withLock { $0 += 1 }
+                return (400, Data("{}".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
+        let vm = NetworkViewModel(firewallService: CivoFirewallService(api: api))
+        var draft = FirewallRuleDraft(proto: "tcp", startPort: "443", cidr: "192.0.2.1/32", direction: "ingress")
+        switch failure {
+        case "cidr": draft.cidr = "invalid"
+        case "port": draft.startPort = "70000"
+        default: draft.label = "civo-cloud-reserved"
+        }
+        let result = await vm.createRule("test", draft: draft, action: "allow")
+        #expect(!result)
+        #expect(vm.saveError == draft.problem?.message)
+        #expect(calls.withLock { $0 } == 0)
     }
 }
