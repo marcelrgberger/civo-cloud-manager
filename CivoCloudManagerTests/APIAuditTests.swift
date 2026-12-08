@@ -126,7 +126,7 @@ struct FirewallCreationValidationTests {
             }
         }
         let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
-        let vm = NetworkViewModel(firewallService: CivoFirewallService(api: api))
+        let vm = NetworkViewModel(api: api)
         var draft = FirewallRuleDraft(proto: "tcp", startPort: "443", cidr: "192.0.2.1/32", direction: "ingress")
         switch failure {
         case "cidr": draft.cidr = "invalid"
@@ -258,5 +258,63 @@ struct ObjectStoreProviderTests {
             Issue.record("Unsupported operation returned success")
         } catch let error as ObjectStoreCredentialChangeError { #expect(error == .providerUnsupported) }
         #expect(calls.withLock { $0 } == 0)
+    }
+}
+
+@Suite("Load balancer deletion context")
+@MainActor
+struct LoadBalancerDeletionTests {
+    @Test("Deletion never follows changed account or region", arguments: ["valid", "before", "during-read", "during-delete"])
+    func pinnedDeletion(mode: String) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let key = OSAllocatedUnfairLock(initialState: "original")
+        let deleted = OSAllocatedUnfairLock(initialState: [String]())
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                let path = request.url!.path
+                if request.httpMethod == "DELETE" {
+                    let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+                    let target = "\(query.first { $0.name == "region" }!.value!) \(request.value(forHTTPHeaderField: "Authorization")!)"
+                    deleted.withLock { $0.append(target) }
+                    if mode == "during-delete" { region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" } }
+                    return (200, Data(#"{"result":"success"}"#.utf8))
+                }
+                if path == "/v2/loadbalancers/balancer" {
+                    if mode == "during-read" { region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" } }
+                    return (200, Data(#"{"id":"balancer","name":"test"}"#.utf8))
+                }
+                if path == "/v2/loadbalancers" { return (200, Data(#"[{"id":"balancer","name":"test"}]"#.utf8)) }
+                return (200, Data("[]".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { key.withLock { $0 } }, settingsRegion: { region.withLock { $0 } })
+        let vm = NetworkViewModel(api: api)
+        await vm.refresh()
+        let context = try #require(vm.loadBalancersContext)
+        if mode == "before" { region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" } }
+        await vm.removeLoadBalancer("balancer", context: context)
+        #expect(deleted.withLock { $0 } == (["valid", "during-delete"].contains(mode) ? ["LON1 bearer original"] : []))
+        if mode == "before" || mode == "during-read" { #expect(vm.error != nil) }
+    }
+}
+
+@Suite("Reserved IP load balancer targets")
+struct ReservedIPLoadBalancerTests {
+    @Test("Load balancers are known targets without weakening unknown-target checks")
+    func targetIdentity() throws {
+        func ip(_ type: String) throws -> CivoReservedIP {
+            try JSONDecoder().decode(CivoReservedIP.self, from: Data("{\"id\":\"ip\",\"name\":\"public\",\"assigned_to\":{\"type\":\"\(type)\",\"id\":\"same-id\",\"name\":\"target\"}}".utf8))
+        }
+        let balancer = try ip("loadbalancer")
+        #expect(ReservedIPRules.eligibilityError(for: .unassign, assignment: balancer.assignment) == nil)
+        #expect(ReservedIPRules.staleError(captured: balancer, reloaded: balancer) == nil)
+        #expect(ReservedIPRules.staleError(captured: balancer, reloaded: try ip("instance")) == .assignmentChanged)
+        #expect(ReservedIPRules.eligibilityError(for: .unassign, assignment: try ip("future-type").assignment) == .targetNotIdentifiable)
     }
 }

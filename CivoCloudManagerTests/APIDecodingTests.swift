@@ -6592,7 +6592,7 @@ struct ReservedIPTests {
     }
 
     private static let instance = ReservedIPAssignment.assigned(ReservedIPTarget(id: "vm-1", name: "web"))
-    private static let balancer = ReservedIPAssignment.unrecognized
+    private static let balancer = ReservedIPAssignment.assigned(ReservedIPTarget(id: "lb-1", name: "lb", kind: .loadbalancer))
 
     private static func decoded(_ json: String) throws -> CivoReservedIP {
         try JSONDecoder().decode(CivoReservedIP.self, from: Data(json.utf8))
@@ -6621,8 +6621,8 @@ struct ReservedIPTests {
 
     @Test("An unrecognized target never counts as the confirmed one, not even when it looks the same, and release sends nothing")
     func unrecognizedAlwaysNeedsReconfirmation() async throws {
-        let payload = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-1", "type": "loadbalancer", "name": "lb"}}"#
-        let other = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-2", "type": "loadbalancer", "name": "lb"}}"#
+        let payload = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-1", "type": "future-type", "name": "lb"}}"#
+        let other = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-2", "type": "future-type", "name": "lb"}}"#
         let unrecognized = try Self.decoded(payload)
         let assigned = CivoReservedIP(id: "ip-1", name: "edge", ip: nil, assignment: Self.instance)
         for (captured, reloaded) in [(unrecognized, try Self.decoded(payload)), (unrecognized, try Self.decoded(other)),
@@ -6639,28 +6639,29 @@ struct ReservedIPTests {
 
     @Test("Each action is offered only for the assignment it fits, and release stays possible for any loaded one")
     func eligibility() {
-        let all: [ReservedIPAssignment] = [.unknown, .unassigned, Self.instance, Self.balancer]
+        let all: [ReservedIPAssignment] = [.unknown, .unassigned, Self.instance, Self.balancer, .unrecognized]
         let offered = { (operation: ReservedIPOperation) in
             all.map { ReservedIPRules.eligibilityError(for: operation, assignment: $0) == nil }
         }
-        #expect(offered(.assign) == [false, true, false, false])
-        #expect(offered(.unassign) == [false, false, true, false])
-        #expect(offered(.release) == [false, true, true, true])
+        #expect(offered(.assign) == [false, true, false, false, false])
+        #expect(offered(.unassign) == [false, false, true, true, false])
+        #expect(offered(.release) == [false, true, true, true, true])
         #expect(ReservedIPRules.typedNameMatches("edge", name: "edge"))
         #expect(!ReservedIPRules.typedNameMatches("edge ", name: "edge"))
         #expect(!ReservedIPRules.typedNameMatches("Edge", name: "edge"))
     }
 
-    @Test("Unassign loads the IP again with the same key and sends once, only for the confirmed target and name")
-    func unassign() async {
+    @Test("Unassign loads the IP again with the same key and sends once, only for the confirmed target and name", arguments: [false, true])
+    func unassign(loadBalancer: Bool) async {
+        let assignment = loadBalancer ? Self.balancer : Self.instance
         let env = Environment()
-        env.begin(.unassign, Self.instance)
+        env.begin(.unassign, assignment)
         #expect(env.controller.request != nil)
         #expect(await env.controller.confirm(.unassign(typedName: "edg")) == nil)
         #expect(await env.controller.confirm(.release(typedName: "edge")) == nil)
         #expect(await env.api.calls.isEmpty)
 
-        await env.setIP(Self.instance)
+        await env.setIP(assignment)
         #expect(await env.controller.confirm(.unassign(typedName: "edge")) == .done)
         #expect(await env.api.calls == ["show ip-1 LON1 key-a", "unassign ip-1 LON1 key-a"])
         #expect(env.controller.request == nil)
@@ -6889,7 +6890,7 @@ struct ReservedIPTests {
         #expect(env.controller.notice?.message == ReservedIPError.incompleteList.message)
         env.begin(.release, .unknown)
         #expect(env.controller.request == nil)
-        env.begin(.unassign, Self.balancer)
+        env.begin(.unassign, .unrecognized)
         #expect(env.controller.notice?.message == ReservedIPError.targetNotIdentifiable.message)
         env.begin(.assign, Self.instance)
         #expect(env.controller.notice?.message == ReservedIPError.alreadyAssigned.message)

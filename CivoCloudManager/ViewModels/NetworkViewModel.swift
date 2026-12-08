@@ -28,13 +28,19 @@ final class NetworkViewModel {
     private(set) var rulesRegion = ""
     private(set) var rulesAccount: CivoAccount?
 
-    private let networkService = CivoNetworkService()
+    private let networkService: CivoNetworkService
+    private let api: CivoAPIClient
     private let firewallService: CivoFirewallService
 
-    init(firewallService: CivoFirewallService = CivoFirewallService()) {
-        self.firewallService = firewallService
+    init(api: CivoAPIClient = .shared) {
+        self.api = api
+        self.networkService = CivoNetworkService(api: api)
+        self.firewallService = CivoFirewallService(api: api)
     }
-    private let loadBalancerService = CivoLoadBalancerService()
+
+    private var currentLoadBalancerContext: LoadBalancerContext {
+        LoadBalancerContext(account: api.account, region: api.region)
+    }
 
     /// Counts refreshes, so only the answer to the latest one is shown.
     private var refreshGeneration = 0
@@ -44,24 +50,24 @@ final class NetworkViewModel {
     func refresh() async {
         refreshGeneration += 1
         let generation = refreshGeneration
-        let region = CivoConfig.shared.region
-        let apiKey = CivoConfig.shared.apiKey
+        let scoped = api.scoped()
+        let context = LoadBalancerContext(account: scoped.account, region: scoped.region)
         isLoading = true
         error = nil
         defer { if generation == refreshGeneration { isLoading = false } }
 
         do {
-            async let nets = networkService.listNetworks(region: region, apiKey: apiKey)
-            async let fws = firewallService.listFirewalls(region: region, apiKey: apiKey)
-            async let lbs = loadBalancerService.listLoadBalancers(region: region, apiKey: apiKey)
+            async let nets = CivoNetworkService(api: scoped).listNetworks()
+            async let fws = CivoFirewallService(api: scoped).listFirewalls()
+            async let lbs = CivoLoadBalancerService(api: scoped).listLoadBalancers()
             let (loadedNetworks, loadedFirewalls, loadedLoadBalancers) = try await (nets, fws, lbs)
-            guard generation == refreshGeneration else { return }
+            guard generation == refreshGeneration, currentLoadBalancerContext == context else { return }
             networks = loadedNetworks
             firewalls = loadedFirewalls
             loadBalancers = loadedLoadBalancers
-            loadBalancersContext = LoadBalancerContext(account: CivoAccount(apiKey: apiKey), region: region)
+            loadBalancersContext = context
         } catch {
-            guard generation == refreshGeneration else { return }
+            guard generation == refreshGeneration, currentLoadBalancerContext == context else { return }
             // Civo's answer text is not shown or logged; it may echo request details.
             let failure = LoadBalancerFailure(error)
             self.error = failure.message
@@ -131,11 +137,26 @@ final class NetworkViewModel {
         }
     }
 
-    func removeLoadBalancer(_ id: String) async {
+    func removeLoadBalancer(_ id: String, context: LoadBalancerContext) async {
+        let scoped = api.scoped()
+        guard LoadBalancerContext(account: scoped.account, region: scoped.region) == context, loadBalancersContext == context,
+              let target = loadBalancers.first(where: { $0.id == id }) else {
+            error = String(localized: "The account, region or load balancer changed. Reopen the deletion confirmation.")
+            return
+        }
+        let service = CivoLoadBalancerService(api: scoped)
         do {
-            try await loadBalancerService.removeLoadBalancer(id)
+            let current = try await service.getLoadBalancer(id)
+            guard currentLoadBalancerContext == context, current.id == target.id, current.name == target.name else {
+                error = String(localized: "The account, region or load balancer changed. Reopen the deletion confirmation.")
+                return
+            }
+            try await service.removeLoadBalancer(id)
+            guard currentLoadBalancerContext == context else { return }
+            if selectedLoadBalancer?.id == id { selectLoadBalancer(nil) }
             await refresh()
         } catch {
+            guard currentLoadBalancerContext == context else { return }
             self.error = CivoAPIError.userMessage(error)
         }
     }
