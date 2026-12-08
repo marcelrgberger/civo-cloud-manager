@@ -581,7 +581,8 @@ final class VolumeViewModel {
                 id: paused.id, originalName: paused.originalName, originalMaxSize: paused.originalMaxSize,
                 credentialId: credentialId, accessKeyId: accessKeyId,
                 region: paused.region, endpoint: paused.endpoint, pausedAt: paused.pausedAt,
-                fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix
+                fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix,
+                backupVerified: paused.backupVerified, inventory: paused.inventory
             )
             try Task.checkCancellation()
             guard context == currentStorageContext else { throw CancellationError() }
