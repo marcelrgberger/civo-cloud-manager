@@ -249,7 +249,7 @@ final class VolumeViewModel {
         }
     }
 
-    func createObjectStore(_ body: sending [String: Any]) async -> Bool {
+    func createObjectStore(name: String, maxSizeGB: Int, accessKeyId: String?) async -> Bool {
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -257,7 +257,7 @@ final class VolumeViewModel {
         defer { isSaving = false }
 
         do {
-            _ = try await objectStoreService.createObjectStore(body)
+            _ = try await objectStoreService.createObjectStore(name: name, maxSizeGB: maxSizeGB, accessKeyId: accessKeyId)
             isCreatingObjectStore = false
             showSuccess = true
             await refresh(holding: token)

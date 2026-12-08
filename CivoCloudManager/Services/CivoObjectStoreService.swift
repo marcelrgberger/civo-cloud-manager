@@ -15,8 +15,10 @@ final class CivoObjectStoreService: Sendable {
         try await api.get(path: "/objectstores/\(id)")
     }
 
-    func createObjectStore(_ body: [String: Any]) async throws -> CivoObjectStore {
-        try await api.post(path: "/objectstores", body: body)
+    func createObjectStore(name: String, maxSizeGB: Int, accessKeyId: String?) async throws -> CivoObjectStore {
+        var body: [String: Any] = ["name": name, "max_size_gb": maxSizeGB]
+        if let accessKeyId { body["access_key_id"] = accessKeyId }
+        return try await api.post(path: "/objectstores", body: body)
     }
 
     func updateObjectStore(_ id: String, body: [String: Any]) async throws -> CivoObjectStore {
