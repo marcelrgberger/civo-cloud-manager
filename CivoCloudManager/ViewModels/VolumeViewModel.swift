@@ -133,7 +133,7 @@ final class VolumeViewModel {
         if !isAccessAllowed() { return .accessRevoked }
         if loadContext != currentStorageContext || selectedObjectStoreContext != currentStorageContext || selectedObjectStore?.id != store.id || currentStorageContext.region.isEmpty { return .reload }
         if isAssignmentUnconfirmed(store.id) { return .unconfirmed }
-        if store.name == ObjectStorePauseService.vaultName { return .vault }
+        if ObjectStorePauseService.isVaultName(store.name) { return .vault }
         if store.status?.lowercased() != "ready" { return .inactive }
         if isPausing || isResuming { return .pauseBusy }
         if isSaving { return .saveBusy }
@@ -195,7 +195,7 @@ final class VolumeViewModel {
             installCredentials(credentialList, context: context)
             objectStoreCompleteness.update(with: storeList)
             loadContext = context
-            vaultEnabled = objectStores.contains { $0.name == ObjectStorePauseService.vaultName }
+            vaultEnabled = objectStores.contains { ObjectStorePauseService.isVaultName($0.name) }
         } catch {
             guard generation == listGeneration, context == currentStorageContext else { return }
             objectStoreCompleteness.update(after: error)
@@ -454,7 +454,7 @@ final class VolumeViewModel {
 
     /// Stores visible to the user (excludes the vault store)
     var visibleObjectStores: [CivoObjectStore] {
-        objectStores.filter { $0.name != ObjectStorePauseService.vaultName }
+        objectStores.filter { !ObjectStorePauseService.isVaultName($0.name) }
     }
 
     func setupVault() async -> Bool {

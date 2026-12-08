@@ -209,7 +209,7 @@ struct ObjectStoreListView: View {
                 }
 
                 // Vault info
-                if vm.vaultEnabled, let vault = vm.objectStores.first(where: { $0.name == ObjectStorePauseService.vaultName }) {
+                if vm.vaultEnabled, let vault = vm.objectStores.first(where: { ObjectStorePauseService.isVaultName($0.name) }) {
                     Section("Vault") {
                         HStack(spacing: 12) {
                             Image(systemName: "archivebox.fill")
@@ -217,7 +217,7 @@ struct ObjectStoreListView: View {
                                 .foregroundStyle(.cyan)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(ObjectStorePauseService.vaultName)
+                                Text(vault.name)
                                     .fontWeight(.medium)
                                 Text("\(vault.maxSizeDisplay) max — \(vm.pausedStores.count) paused store\(vm.pausedStores.count == 1 ? "" : "s")")
                                     .font(.caption)

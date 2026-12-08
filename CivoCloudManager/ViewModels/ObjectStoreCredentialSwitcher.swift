@@ -187,7 +187,7 @@ final class ObjectStoreCredentialSwitcher {
         guard let vm, vm.isCredentialAccessAllowed else { throw ObjectStoreCredentialChangeError.accessRevoked }
         guard vm.currentStorageContext == opened.target.context else { throw ObjectStoreCredentialChangeError.contextChanged }
         guard !vm.isAssignmentUnconfirmed(opened.target.storeId) else { throw ObjectStoreCredentialChangeError.unconfirmed }
-        guard opened.target.storeName != ObjectStorePauseService.vaultName else { throw ObjectStoreCredentialChangeError.vault }
+        guard !ObjectStorePauseService.isVaultName(opened.target.storeName) else { throw ObjectStoreCredentialChangeError.vault }
     }
 
     func confirm(credentialId: String) async -> ObjectStoreCredentialChangeOutcome? {
