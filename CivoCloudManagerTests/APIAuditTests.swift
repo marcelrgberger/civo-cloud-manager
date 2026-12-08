@@ -60,3 +60,40 @@ struct DatabaseCreationValidationTests {
         }
     }
 }
+
+@Suite("DNS record validation")
+struct DNSRecordValidationTests {
+    @Test("Invalid DNS types, TTL and priority never become requests", arguments: ["type", "ttl-text", "ttl-short", "priority-text", "priority-negative"])
+    func rejectsInvalidInput(failure: String) throws {
+        var draft = DNSRecordDraft(recordType: "MX", name: "mail", value: "mail.example.com", ttl: "600", priority: "10")
+        switch failure {
+        case "type": draft.recordType = "AAAA"
+        case "ttl-text": draft.ttl = "invalid"
+        case "ttl-short": draft.ttl = "599"
+        case "priority-text": draft.priority = "invalid"
+        default: draft.priority = "-1"
+        }
+        #expect(throws: (any Error).self) { try draft.requestBody() }
+    }
+
+    @Test("SRV remains supported and unrelated record types omit stale priority")
+    func preservesRelevantPriority() throws {
+        var draft = DNSRecordDraft(recordType: "SRV", name: "_test._tcp", value: "0 443 target.example.com", ttl: "600", priority: "10")
+        #expect(try draft.requestBody()["priority"] as? Int == 10)
+        draft.recordType = "TXT"
+        #expect(try draft.requestBody()["priority"] == nil)
+    }
+}
+
+@Suite("DNS pasted input")
+struct DNSPastedInputTests {
+    @Test func normalizesAddressesButPreservesTXT() throws {
+        var draft = DNSRecordDraft(recordType: "a", name: "www", value: " 192.0.2.1\n", ttl: " 600 ")
+        let body = try draft.requestBody()
+        #expect(body["type"] as? String == "A")
+        #expect(body["value"] as? String == "192.0.2.1")
+        draft.recordType = "TXT"
+        draft.value = "  keep spaces  "
+        #expect(try draft.requestBody()["value"] as? String == "  keep spaces  ")
+    }
+}
