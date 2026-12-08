@@ -3,6 +3,17 @@ import Foundation
 struct CivoDomain: Codable, Identifiable, Sendable {
     let id: String
     let name: String
+    let verified: Bool?
+    let verifiedAt: String?
+    let verificationRecordName: String?
+    let verificationRecordValue: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, verified
+        case verifiedAt = "verified_at"
+        case verificationRecordName = "verification_record_name"
+        case verificationRecordValue = "verification_record_value"
+    }
 }
 
 struct CivoDomainRecord: Codable, Identifiable, Sendable {

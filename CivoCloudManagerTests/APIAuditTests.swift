@@ -139,3 +139,40 @@ struct FirewallCreationValidationTests {
         #expect(calls.withLock { $0 } == 0)
     }
 }
+
+@Suite("DNS ownership verification", .serialized)
+@MainActor
+struct DNSOwnershipVerificationTests {
+    @Test("Verification keeps pending and failed domains unverified", arguments: ["verified", "pending", "failure"])
+    func verifiesOwnership(result: String) async throws {
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            ResourceAuditStub.handlers.withLock { $0[stubID] = nil }
+        }
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                #expect(request.httpMethod == "POST")
+                #expect(request.url?.path == "/v2/dns/domain/verify")
+                calls.withLock { $0 += 1 }
+                if result == "failure" { return (422, Data(#"{"reason":"Domain ownership could not be verified"}"#.utf8)) }
+                return (200, Data("{\"id\":\"domain\",\"name\":\"example.com\",\"verified\":\(result == "verified"),\"verification_record_name\":\"_civo-challenge.example.com\",\"verification_record_value\":\"refreshed\"}".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
+        let vm = DomainViewModel(api: api)
+        let domain = try JSONDecoder().decode(CivoDomain.self, from: Data(#"{"id":"domain","name":"example.com","verified":false,"verification_record_name":"_civo-challenge.example.com","verification_record_value":"fixture"}"#.utf8))
+        vm.domains = [domain]
+        await vm.verifyDomain(domain)
+        #expect(calls.withLock { $0 } == 1)
+        #expect(vm.domains.first?.verified == (result == "verified"))
+        #expect((vm.error != nil) == (result != "verified"))
+        #expect(vm.verifyingDomainId == nil)
+        if result == "pending" { #expect(vm.domains.first?.verificationRecordValue == "refreshed") }
+    }
+}
