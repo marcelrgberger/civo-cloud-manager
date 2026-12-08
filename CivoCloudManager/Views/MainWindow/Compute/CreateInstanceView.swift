@@ -44,7 +44,7 @@ struct CreateInstanceView: View {
             Section("Authentication") {
                 Picker("SSH Key", selection: $form.sshKeyId) {
                     Text("None").tag("")
-                    ForEach(vm.sshKeys) { key in
+                    ForEach(vm.creationSSHKeys) { key in
                         Text(key.name).tag(key.id)
                     }
                 }
@@ -82,6 +82,8 @@ struct CreateInstanceView: View {
             await vm.loadFormData()
             form.selectDefaultNetwork(from: vm.availableNetworks)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .civoAPIKeyDidChange)) { _ in reloadForm() }
+        .onReceive(NotificationCenter.default.publisher(for: .civoRegionDidChange)) { _ in reloadForm() }
         .onChange(of: maximumCount) { _, maximum in
             form.count = min(form.count, maximum)
         }
@@ -97,7 +99,7 @@ struct CreateInstanceView: View {
                         create(form)
                     }
                 }
-                .disabled(form.requestBody() == nil || vm.isSaving)
+                .disabled(!vm.canCreate(form) || vm.isSaving)
             }
         }
         .confirmationDialog(
@@ -154,6 +156,16 @@ struct CreateInstanceView: View {
 
     private var bulkConfirmation: BulkCreationConfirmation? {
         confirmingForm.flatMap { BulkCreationConfirmation(count: $0.count, size: $0.size, rates: CivoCharge.hourlyRates) }
+    }
+
+    private func reloadForm() {
+        confirmingForm = nil
+        form = InstanceCreationForm()
+        vm.invalidateCreationForm()
+        Task {
+            await vm.loadFormData()
+            form.selectDefaultNetwork(from: vm.availableNetworks)
+        }
     }
 
     private func create(_ form: InstanceCreationForm) {

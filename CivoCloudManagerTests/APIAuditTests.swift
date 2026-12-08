@@ -356,3 +356,62 @@ struct APIHealthContractTests {
         #expect(results.first { $0.path == "/volumes" }?.outcome == .failed)
     }
 }
+
+@Suite("Instance creation context")
+@MainActor
+struct InstanceCreationContextTests {
+    @Test("Creation uses reviewed catalogues and never publishes another context's response", arguments: ["valid", "unreadable", "region", "account", "loading", "during-post", "retired", "pending-image", "stale-network"])
+    func validatesCreation(mode: String) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let key = OSAllocatedUnfairLock(initialState: "original")
+        let posts = OSAllocatedUnfairLock(initialState: [String]())
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                if request.httpMethod == "POST" {
+                    let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "region" }?.value ?? ""
+                    posts.withLock { $0.append(query + " " + (request.value(forHTTPHeaderField: "Authorization") ?? "")) }
+                    if mode == "during-post" { region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" } }
+                    return (200, Data((mode == "unreadable" ? #"{"unexpected":true}"# : #"{"id":"created","initial_password":"fixture"}"#).utf8))
+                }
+                switch request.url!.path {
+                case "/v2/networks":
+                    if mode == "loading" { region.withLock { $0 = "NYC1" } }
+                    return (200, Data(#"[{"id":"network","name":"default","default":true}]"#.utf8))
+                case "/v2/sizes": return (200, Data(#"[{"name":"g3.small","type":"Instance","selectable":true},{"name":"retired","type":"Instance","selectable":false}]"#.utf8))
+                case "/v2/disk_images": return (200, Data(#"[{"id":"ready","state":"available"},{"id":"pending","state":"upload_pending"}]"#.utf8))
+                case "/v2/instances": return (200, Data(#"{"items":[],"pages":1,"page":1}"#.utf8))
+                case "/v2/quota": return (400, Data())
+                default: return (200, Data("[]".utf8))
+                }
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { key.withLock { $0 } }, settingsRegion: { region.withLock { $0 } }, diagnostic: { _ in })
+        let vm = InstanceViewModel(api: CivoInstanceService(api: api), creationAPI: api, recoveryReboots: .init(read: { nil }, write: { _ in }), loadSSHKeys: { [] }, settingsRegion: { region.withLock { $0 } }, isAccessAllowed: { true })
+        vm.selectedInstance = try JSONDecoder().decode(CivoInstance.self, from: Data(#"{"id":"selected","hostname":"existing"}"#.utf8))
+        vm.isCreatingInstance = true
+        await vm.loadFormData()
+        if mode == "region" { region.withLock { $0 = "NYC1" } }
+        if mode == "account" { key.withLock { $0 = "other" } }
+        var form = InstanceCreationForm()
+        form.hostname = "test"
+        form.size = mode == "retired" ? "retired" : "g3.small"
+        form.diskImage = mode == "pending-image" ? "pending" : "ready"
+        form.networkId = mode == "stale-network" ? "gone" : "network"
+        let accepted = await vm.createInstance(form)
+        #expect(accepted == ["valid", "unreadable"].contains(mode))
+        #expect(posts.withLock { $0 } == (["valid", "unreadable", "during-post"].contains(mode) ? ["LON1 bearer original"] : []))
+        if ["valid", "unreadable"].contains(mode) {
+            #expect(!vm.isCreatingInstance)
+            #expect(vm.selectedInstance == nil)
+            #expect(vm.creationNotice == InstanceViewModel.initialPasswordNotice)
+        } else { #expect(vm.isCreatingInstance) }
+        if mode == "during-post" { #expect(vm.saveError?.contains("LON1") == true) }
+        if mode == "loading" { #expect(vm.availableNetworks.isEmpty) }
+    }
+}

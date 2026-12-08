@@ -142,7 +142,9 @@ protocol InstanceAPI: Sendable {
 }
 
 final class CivoInstanceService: InstanceAPI {
-    private let api = CivoAPIClient.shared
+    private let api: CivoAPIClient
+
+    init(api: CivoAPIClient = .shared) { self.api = api }
 
     func listInstances(region: String? = nil) async throws -> PaginatedList<CivoInstance> {
         var queryItems: [URLQueryItem]? = nil

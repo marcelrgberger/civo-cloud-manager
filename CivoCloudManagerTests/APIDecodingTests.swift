@@ -2052,27 +2052,6 @@ private final class InstanceEnvironment {
 @Suite("Instance action targets")
 @MainActor
 struct InstanceActionTargetTests {
-    @Test("A create started from an instance's detail page returns to the list that shows the password notice",
-          arguments: [#"{"id": "created-1", "initial_password": "not-shown"}"#, #"{"unexpected": true}"#])
-    func createReturnsToList(answer: String) async throws {
-        let env = InstanceEnvironment()
-        await env.api.answerCreation(with: Data(answer.utf8))
-        await env.vm.refresh()
-        env.vm.selectedInstance = InstanceEnvironment.instance
-        env.vm.isCreatingInstance = true
-        var form = InstanceCreationForm()
-        form.hostname = "web-2"
-        form.size = "g3.small"
-        form.diskImage = "ubuntu-jammy"
-        form.networkId = "net-default"
-
-        #expect(await env.vm.createInstance(form))
-        #expect(await env.api.calls == ["create web-2"])
-        #expect(!env.vm.isCreatingInstance)
-        #expect(env.vm.selectedInstance == nil)
-        #expect(env.vm.creationNotice == InstanceViewModel.initialPasswordNotice)
-    }
-
     @Test("Actions use the region the instance was listed from, never a later Settings region")
     func capturedRegion() async throws {
         let env = InstanceEnvironment()
