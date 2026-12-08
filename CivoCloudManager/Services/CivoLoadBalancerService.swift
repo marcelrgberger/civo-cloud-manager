@@ -46,6 +46,10 @@ final class CivoLoadBalancerService: LoadBalancerAPI, Sendable {
         try await api.put(path: "/loadbalancers/\(id)", body: body, queryItems: Self.query(region), apiKey: apiKey, redactDiagnostics: true)
     }
 
+    func getLoadBalancer(_ id: String) async throws -> CivoLoadBalancer {
+        try await api.get(path: "/loadbalancers/\(id)")
+    }
+
     func removeLoadBalancer(_ id: String) async throws {
         try await api.delete(path: "/loadbalancers/\(id)")
     }

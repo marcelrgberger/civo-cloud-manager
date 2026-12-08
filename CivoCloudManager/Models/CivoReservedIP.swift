@@ -1,14 +1,23 @@
 import Foundation
 
-/// The instance a reserved IP is assigned to. Civo names it in `assigned_to`; the id is what identifies it.
+/// The typed resource a reserved IP is assigned to, as reported in `assigned_to`.
 struct ReservedIPTarget: Equatable, Sendable {
     let id: String
     let name: String
+    let kind: Kind
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    enum Kind: String, Sendable { case instance, loadbalancer }
+
+    init(id: String, name: String, kind: Kind = .instance) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.kind == rhs.kind }
 }
 
-/// What is known about the target of a reserved IP. Anything Civo reports that is not recognized as an instance
+/// What is known about the target of a reserved IP. Anything Civo reports that is not a known resource type
 /// is `unrecognized`, never `unassigned`, and the public address is never used to guess a target.
 enum ReservedIPAssignment: Equatable, Sendable {
     /// Civo did not report an assignment: a list entry without `assigned_to`, or a detail that is not loaded.
@@ -16,7 +25,7 @@ enum ReservedIPAssignment: Equatable, Sendable {
     /// Civo reported an empty `assigned_to`.
     case unassigned
     case assigned(ReservedIPTarget)
-    /// Civo reported a target that is not an instance with an id, a type and a name. Such targets cannot be told
+    /// Civo reported a target without a known type, id and name. Such targets cannot be told
     /// apart, so a confirmation never carries over to a reloaded unrecognized target.
     case unrecognized
 
@@ -65,8 +74,8 @@ struct CivoReservedIP: Decodable, Identifiable, Equatable, Sendable {
         let type = try? fields.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "type"))
         let id = try? fields.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "id"))
         let name = try? fields.decodeIfPresent(String.self, forKey: AnyKey(stringValue: "name"))
-        guard type == ReservedIPAssignment.instanceType, let id, !id.isEmpty, let name else { return .unrecognized }
-        return .assigned(ReservedIPTarget(id: id, name: name))
+        guard let type, let kind = ReservedIPTarget.Kind(rawValue: type), let id, !id.isEmpty, let name else { return .unrecognized }
+        return .assigned(ReservedIPTarget(id: id, name: name, kind: kind))
     }
 }
 
@@ -104,7 +113,10 @@ extension ReservedIPAssignment {
         switch self {
         case .unknown: String(localized: "Assignment unknown")
         case .unassigned: String(localized: "Not assigned")
-        case .assigned(let target): String(localized: "Assigned to \(target.name)")
+        case .assigned(let target):
+            target.kind == .loadbalancer
+                ? String(localized: "Assigned to load balancer \(target.name)")
+                : String(localized: "Assigned to \(target.name)")
         case .unrecognized: String(localized: "Assigned (target not recognized)")
         }
     }
