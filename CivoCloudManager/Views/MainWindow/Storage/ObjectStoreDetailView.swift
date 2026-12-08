@@ -140,7 +140,7 @@ struct ObjectStoreDetailView: View {
                     }
                     .disabled(vm.operationGate.isBusy || !vm.isCredentialAccessAllowed)
                 }
-                if store.name != ObjectStorePauseService.vaultName {
+                if !ObjectStorePauseService.isVaultName(store.name) {
                     Button("Change Credential...") {
                         Task { await vm.credentialSwitcher.begin(for: store) }
                     }

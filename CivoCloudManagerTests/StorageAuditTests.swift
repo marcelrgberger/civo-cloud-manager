@@ -20,6 +20,80 @@ private final class StorageAuditStub: URLProtocol, @unchecked Sendable {
 
 @Suite("Storage safety regression", .serialized)
 struct StorageSafetyRegressionTests {
+    @Test("Vault names isolate accounts and regions while protecting legacy vaults")
+    func scopedVaultNames() {
+        let first = ObjectStorePauseService.newVaultName(credentialID: "first", region: "LON1")
+        let otherAccount = ObjectStorePauseService.newVaultName(credentialID: "second", region: "LON1")
+        let otherRegion = ObjectStorePauseService.newVaultName(credentialID: "first", region: "NYC1")
+        #expect(first != otherAccount)
+        #expect(first != otherRegion)
+        #expect(first != ObjectStorePauseService.vaultName)
+        #expect(ObjectStorePauseService.isVaultName(first))
+        #expect(ObjectStorePauseService.isVaultName(ObjectStorePauseService.vaultName))
+        #expect(!ObjectStorePauseService.isVaultName("photos"))
+    }
+
+    @Test("Vault discovery does not adopt a similarly named user bucket")
+    func refusesUnrelatedVaultName() async throws {
+        let name = ObjectStorePauseService.newVaultName(credentialID: "first", region: "LON1")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StorageAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        StorageAuditStub.handler.withLock { handler in
+            handler = { _ in
+                (200, Data("{\"items\":[{\"id\":\"unrelated\",\"name\":\"\(name)\",\"owner_info\":{\"credential_id\":\"different\"}}],\"page\":1,\"pages\":1}".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
+        let service = ObjectStorePauseService(storeService: CivoObjectStoreService(api: api), session: session)
+        #expect(try await service.findVault() == nil)
+    }
+
+    @Test("Vault creation waits for both credential keys")
+    func waitsForVaultCredential() async throws {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let postedKey = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StorageAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        StorageAuditStub.handler.withLock { handler in
+            handler = { request in
+                let path = request.url!.path
+                if request.httpMethod == "POST", path == "/v2/objectstore/credentials" {
+                    return (200, Data(#"{"id":"new-key","access_key_id":null,"secret_access_key_id":null}"#.utf8))
+                }
+                if path == "/v2/objectstore/credentials/new-key" {
+                    let count = reads.withLock { $0 += 1; return $0 }
+                    return (200, count < 2 ? Data(#"{"id":"new-key","access_key_id":"ready","secret_access_key_id":null}"#.utf8) : Data(#"{"id":"new-key","access_key_id":"ready","secret_access_key_id":"secret"}"#.utf8))
+                }
+                if request.httpMethod == "POST", path == "/v2/objectstores" {
+                    var data = request.httpBody ?? Data()
+                    if let stream = request.httpBodyStream {
+                        stream.open(); defer { stream.close() }
+                        var buffer = [UInt8](repeating: 0, count: 4096)
+                        while stream.hasBytesAvailable {
+                            let count = stream.read(&buffer, maxLength: buffer.count)
+                            if count <= 0 { break }
+                            data.append(contentsOf: buffer.prefix(count))
+                        }
+                    }
+                    let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    let key = body?["access_key_id"] as? String
+                    postedKey.withLock { $0 = key }
+                    return (400, Data("{}".utf8))
+                }
+                return (200, Data(#"{"page":1,"pages":1,"items":[]}"#.utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
+        let service = ObjectStorePauseService(storeService: CivoObjectStoreService(api: api), session: session)
+        do { _ = try await service.setupVault(); Issue.record("Expected fixture to stop at store creation") }
+        catch CivoAPIError.httpError(400, _) {}
+        #expect(reads.withLock { $0 } == 2)
+        #expect(postedKey.withLock { $0 } == "ready")
+    }
     @Test("Resume never replaces an existing store with different ownership", arguments: ["original", "different", ""])
     func refusesReplacement(pausedCredentialId: String) async throws {
         let mutations = OSAllocatedUnfairLock(initialState: [String]())

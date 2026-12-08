@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct PauseProgress: Sendable {
     let phase: Phase
@@ -41,6 +42,15 @@ struct PauseProgress: Sendable {
 final class ObjectStorePauseService: Sendable {
     static let vaultName = "civo-cloud-manager"
     static let vaultCredentialName = "civo-cloud-manager-vault"
+
+    static func newVaultName(credentialID: String, region: String) -> String {
+        let identity = SHA256.hash(data: Data(credentialID.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "\(vaultName)-\(identity)-\(region.lowercased())"
+    }
+    static func isVaultName(_ name: String) -> Bool {
+        name == vaultName || name.count <= 63 && name.range(of: "^civo-cloud-manager-[a-f0-9]{24}-[a-z0-9-]+$", options: .regularExpression) != nil
+    }
+
     private static let manifestKey = "paused/manifest.json"
     private static let pausedPrefix = "paused/"
     private static let defaultVaultSize = 500
@@ -61,7 +71,11 @@ final class ObjectStorePauseService: Sendable {
 
     func findVault() async throws -> CivoObjectStore? {
         let stores = try await storeService.listObjectStores().completeItems()
-        return stores.first { $0.name == Self.vaultName }
+        // Preserve existing vaults after a key rotation as well as the original fixed-name vault.
+        return stores.first { $0.name == Self.vaultName } ?? stores.first { store in
+            guard let credentialID = store.credentialId else { return false }
+            return store.name == Self.newVaultName(credentialID: credentialID, region: region)
+        }
     }
 
     func findVaultCredential() async throws -> CivoObjectStoreCredential? {
@@ -74,13 +88,13 @@ final class ObjectStorePauseService: Sendable {
         if let vault = try await findVault() {
             if let credId = vault.credentialId {
                 let cred = try await storeService.showCredential(credId)
-                return (vault, cred)
+                return (vault, try await waitForCredentialReady(cred))
             }
             // Vault exists but no credential linked — fall through to create
         }
 
         // Create credential first
-        let credential: CivoObjectStoreCredential
+        var credential: CivoObjectStoreCredential
         if let existing = try await findVaultCredential() {
             credential = existing
         } else {
@@ -88,13 +102,16 @@ final class ObjectStorePauseService: Sendable {
             Log.info("Created vault credential: \(credential.displayName)")
         }
 
+        credential = try await waitForCredentialReady(credential)
+        try Task.checkCancellation()
+
         // Create vault store with that credential
         var vault: CivoObjectStore
         if let existing = try await findVault() {
             vault = existing
         } else {
             vault = try await storeService.createObjectStore(
-                name: Self.vaultName,
+                name: Self.newVaultName(credentialID: credential.id, region: region),
                 maxSizeGB: Self.defaultVaultSize,
                 accessKeyId: credential.accessKeyId
             )
@@ -112,7 +129,7 @@ final class ObjectStorePauseService: Sendable {
             resolvedCredential = credential
         }
 
-        return (vault, resolvedCredential)
+        return (vault, try await waitForCredentialReady(resolvedCredential))
     }
 
     // MARK: - Pause
@@ -122,7 +139,7 @@ final class ObjectStorePauseService: Sendable {
         credential: CivoObjectStoreCredential,
         progress: @Sendable @escaping (PauseProgress) -> Void
     ) async throws {
-        guard store.name != Self.vaultName else { throw PauseError.protectedVault }
+        guard !Self.isVaultName(store.name) else { throw PauseError.protectedVault }
         // 1. Setup vault
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Setting up vault...", bytesCopied: 0, bytesTotal: 0))
         let (vault, vaultCred) = try await setupVault()
@@ -678,6 +695,21 @@ final class ObjectStorePauseService: Sendable {
         }
     }
 
+    private func waitForCredentialReady(_ credential: CivoObjectStoreCredential) async throws -> CivoObjectStoreCredential {
+        func hasKeys(_ value: CivoObjectStoreCredential) -> Bool {
+            guard let access = value.accessKeyId, let secret = value.secretAccessKeyId else { return false }
+            return !access.isEmpty && !secret.isEmpty
+        }
+        if hasKeys(credential) { return credential }
+        for _ in 0..<30 {
+            try Task.checkCancellation()
+            let updated = try await storeService.showCredential(credential.id)
+            if hasKeys(updated) { return updated }
+            try await Task.sleep(for: .seconds(2))
+        }
+        throw PauseError.credentialNotReady
+    }
+
     private func waitForStoreReady(_ id: String) async throws {
         for _ in 0..<30 {
             try await Task.sleep(for: .seconds(2))
@@ -707,6 +739,7 @@ enum PauseError: LocalizedError {
     case vaultNotFound
     case verificationFailed(expected: Int, actual: Int)
     case storeNotReady
+    case credentialNotReady
     case vaultDataMissing(String)
     case vaultDataIncomplete(String, expected: Int, actual: Int)
     case storeAlreadyExists(String)
@@ -722,6 +755,7 @@ enum PauseError: LocalizedError {
         case .missingVaultCredentials: return "Missing vault credentials"
         case .vaultNotFound: return "Vault store not found. Please set up the vault first."
         case .verificationFailed(let expected, let actual): return "Verification failed: expected \(expected) files, found \(actual)"
+        case .credentialNotReady: return String(localized: "Object store credentials did not become ready in time. Try again later.")
         case .storeNotReady: return "Object store did not become ready in time"
         case .vaultDataMissing(let name): return "No data found in vault for '\(name)'. The backup may be lost."
         case .vaultDataIncomplete(let name, let expected, let actual): return "Vault backup for '\(name)' is incomplete: \(actual)/\(expected) files. Resume aborted to protect data."

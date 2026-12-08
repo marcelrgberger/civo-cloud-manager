@@ -110,7 +110,7 @@ struct ObjectStorePauseView: View {
                             Image(systemName: "tray.2")
                                 .font(.caption)
                                 .foregroundStyle(.cyan)
-                            Text("Vault: \(ObjectStorePauseService.vaultName)")
+                            Text("Backup vault")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
