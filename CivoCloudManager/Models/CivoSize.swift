@@ -14,6 +14,10 @@ struct CivoSize: Codable, Identifiable, Equatable, Sendable {
     /// false for sizes Civo no longer offers for new or resized resources.
     let selectable: Bool?
 
+    func isOffered(for resourceType: String) -> Bool {
+        selectable != false && (type == nil || type?.localizedCaseInsensitiveContains(resourceType) == true)
+    }
+
     var id: String { name }
 
     enum CodingKeys: String, CodingKey {
