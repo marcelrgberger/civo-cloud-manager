@@ -15,10 +15,7 @@ final class DashboardViewModel {
     var warnings: [String] = []
 
     var isEditingQuota = false
-    var isSavingQuota = false
-    var quotaSaveError: String?
     var showSuccess = false
-    var needsRefreshAfterQuotaEdit = false
 
     private var refreshTask: Task<Void, Never>?
     private let quotaService = CivoQuotaService()
@@ -166,18 +163,4 @@ final class DashboardViewModel {
         return nil
     }
 
-    func requestQuotaChange(_ body: sending [String: Any]) async -> Bool {
-        isSavingQuota = true
-        quotaSaveError = nil
-        defer { isSavingQuota = false }
-
-        do {
-            try await quotaService.requestQuotaChange(body)
-            needsRefreshAfterQuotaEdit = true
-            return true
-        } catch {
-            quotaSaveError = CivoAPIError.userMessage(error)
-            return false
-        }
-    }
 }
