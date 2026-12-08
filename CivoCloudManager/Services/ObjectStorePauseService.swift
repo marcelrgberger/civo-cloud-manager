@@ -170,6 +170,7 @@ final class ObjectStorePauseService: Sendable {
         // 3. List all files in source store
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Listing files...", bytesCopied: 0, bytesTotal: 0))
         let allObjects = try await sourceClient.listAllObjects(bucket: store.name, prefix: "")
+        try S3Client.validateCopySizes(allObjects)
         let totalFiles = allObjects.count
         let totalBytes = Int64(allObjects.reduce(0) { $0 + $1.size })
 
@@ -283,6 +284,7 @@ final class ObjectStorePauseService: Sendable {
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Validating vault data...", bytesCopied: 0, bytesTotal: 0))
         let restoredFlag = "restored/\(paused.id)"
         let vaultObjects = try await vaultClient.listAllObjects(bucket: vault.name, prefix: paused.vaultPrefix)
+        try S3Client.validateCopySizes(vaultObjects)
         let totalFiles = vaultObjects.count
         let totalBytes = Int64(vaultObjects.reduce(0) { $0 + $1.size })
 
