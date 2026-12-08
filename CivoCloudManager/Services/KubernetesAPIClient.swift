@@ -61,13 +61,17 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
         // Use a delegate proxy with weak back-reference to avoid retain cycle
         let delegate = K8sSessionDelegate()
         self.sessionDelegate = delegate
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 30
-        self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        self.session = URLSession(configuration: Self.sessionConfiguration(), delegate: delegate, delegateQueue: nil)
 
         super.init()
         delegate.client = self
+    }
+
+    static func sessionConfiguration() -> URLSessionConfiguration {
+        let config = DemoNetwork.configuration(.ephemeral)
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        return config
     }
 
     /// Invalidates the URLSession, cancelling all in-flight requests.
@@ -160,7 +164,11 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
         _ = try await execute("/apis/apps/v1/namespaces/\(e(namespace))/deployments/\(e(name))/scale", method: "PATCH", body: body, contentType: "application/merge-patch+json")
     }
     func getNodeMetrics() async throws -> K8sNodeMetricsList { try await get("/apis/metrics.k8s.io/v1beta1/nodes") }
-    func getPodMetrics(nodeName: String) async throws -> K8sPodMetricsList { try await get("/apis/metrics.k8s.io/v1beta1/pods?fieldSelector=spec.nodeName=\(e(nodeName))") }
+    func getPodMetrics(nodeName: String) async throws -> K8sPodMetricsList {
+        async let pods = listPods(nodeName: nodeName)
+        let metrics: K8sPodMetricsList = try await get("/apis/metrics.k8s.io/v1beta1/pods")
+        return try await metrics.filtered(to: pods)
+    }
     func listEvents(limit: Int = 50) async throws -> K8sEventList { try await get("/api/v1/events?limit=\(limit)") }
     func listDeployments() async throws -> K8sDeploymentList { try await get("/apis/apps/v1/deployments") }
     func listDaemonSets() async throws -> K8sDaemonSetList { try await get("/apis/apps/v1/daemonsets") }
@@ -206,74 +214,9 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
     /// Runs a command in an ephemeral job, collects output via pod logs, then cleans up.
     /// This works without WebSocket/SPDY support.
     func runCommandInPod(namespace: String, image: String = "alpine:latest", command: [String]) async throws -> String {
-        let jobName = "civo-exec-\(UUID().uuidString.prefix(8).lowercased())"
-        let cmdJson = try JSONSerialization.data(withJSONObject: command)
-        let cmdStr = String(data: cmdJson, encoding: .utf8) ?? "[]"
-
-        let ns = e(namespace)
-        let jobBody = """
-        {
-            "apiVersion": "batch/v1",
-            "kind": "Job",
-            "metadata": {"name": "\(jobName)", "namespace": "\(namespace)"},
-            "spec": {
-                "backoffLimit": 0,
-                "ttlSecondsAfterFinished": 10,
-                "template": {
-                    "spec": {
-                        "restartPolicy": "Never",
-                        "containers": [{
-                            "name": "exec",
-                            "image": "\(image)",
-                            "command": \(cmdStr)
-                        }]
-                    }
-                }
-            }
-        }
-        """
-
-        // Create job
-        _ = try await execute(
-            "/apis/batch/v1/namespaces/\(ns)/jobs",
-            method: "POST",
-            body: jobBody
-        )
-
-        // Wait for completion (poll every 2s, max 60s)
-        var output = ""
-        for _ in 0..<30 {
-            try await Task.sleep(for: .seconds(2))
-
-            // Check job status
-            let statusData = try await execute("/apis/batch/v1/namespaces/\(ns)/jobs/\(jobName)")
-            if let statusJson = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
-               let status = statusJson["status"] as? [String: Any] {
-                if status["succeeded"] as? Int == 1 {
-                    // Get pod name
-                    let podsData = try await execute("/api/v1/namespaces/\(ns)/pods?labelSelector=job-name%3D\(jobName)")
-                    if let podsJson = try? JSONSerialization.jsonObject(with: podsData) as? [String: Any],
-                       let items = podsJson["items"] as? [[String: Any]],
-                       let podMeta = items.first?["metadata"] as? [String: Any],
-                       let podName = podMeta["name"] as? String {
-                        output = try await getRaw("/api/v1/namespaces/\(ns)/pods/\(e(podName))/log")
-                    }
-                    break
-                }
-                if status["failed"] as? Int ?? 0 > 0 {
-                    output = "Command failed"
-                    break
-                }
-            }
-        }
-
-        // Cleanup
-        _ = try? await execute(
-            "/apis/batch/v1/namespaces/\(ns)/jobs/\(jobName)?propagationPolicy=Background",
-            method: "DELETE"
-        )
-
-        return output
+        try await K8sCommandJob(execute: { [self] path, method, body in
+            try await execute(path, method: method, body: body)
+        }).run(namespace: namespace, image: image, command: command)
     }
 
     // MARK: - HTTP
@@ -363,13 +306,77 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
 // MARK: - Errors
 
 enum K8sAPIError: LocalizedError {
+    case commandFailed
+    case commandTimedOut
+    case commandOutputMissing
+    case commandCleanupFailed(String, String)
     case invalidCertificate(String)
     case httpError(Int, String)
 
     var errorDescription: String? {
         switch self {
+        case .commandFailed: return String(localized: "The Kubernetes command failed.")
+        case .commandTimedOut: return String(localized: "The Kubernetes command timed out.")
+        case .commandOutputMissing: return String(localized: "The completed command's pod could not be found.")
+        case .commandCleanupFailed(let job, let detail): return String(localized: "Could not remove temporary job '\(job)': \(detail)")
         case .invalidCertificate(let detail): return "Certificate error: \(detail)"
         case .httpError(let code, let msg): return "K8s API error (\(code)): \(msg)"
         }
+    }
+}
+
+struct K8sCommandJob: Sendable {
+    let execute: @Sendable (String, String, String?) async throws -> Data
+    var wait: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
+
+    func run(namespace: String, image: String, command: [String]) async throws -> String {
+        let jobName = "civo-exec-\(UUID().uuidString.lowercased())"
+        let ns = namespace.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? namespace
+        let collection = "/apis/batch/v1/namespaces/\(ns)/jobs"
+        let path = "\(collection)/\(jobName)"
+        let body: [String: Any] = [
+            "apiVersion": "batch/v1", "kind": "Job",
+            "metadata": ["name": jobName, "namespace": namespace],
+            "spec": ["backoffLimit": 0, "activeDeadlineSeconds": 60, "ttlSecondsAfterFinished": 120,
+                     "template": ["spec": ["restartPolicy": "Never",
+                                           "containers": [["name": "exec", "image": image, "command": command]]]]]
+        ]
+        let encoded = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        _ = try await execute(collection, "POST", encoded)
+        let result: Result<String, Error>
+        do { result = .success(try await output(path: path, namespace: ns, jobName: jobName)) }
+        catch { result = .failure(error) }
+
+        // The parent task may be cancelled; cleanup must still get its own request lifetime.
+        do {
+            try await Task.detached { [execute] in
+                do { _ = try await execute("\(path)?propagationPolicy=Background", "DELETE", nil) }
+                catch K8sAPIError.httpError(404, _) { /* Already removed by the job controller. */ }
+            }.value
+        } catch {
+            throw K8sAPIError.commandCleanupFailed(jobName, error.localizedDescription)
+        }
+        return try result.get()
+    }
+
+    private func output(path: String, namespace: String, jobName: String) async throws -> String {
+        for _ in 0..<30 {
+            try await wait()
+            try Task.checkCancellation()
+            let response = try JSONDecoder().decode(JobStatus.self, from: await execute(path, "GET", nil))
+            if response.status?.failed ?? 0 > 0 { throw K8sAPIError.commandFailed }
+            if response.status?.succeeded ?? 0 > 0 {
+                let pods = try JSONDecoder().decode(K8sPodList.self, from: await execute("/api/v1/namespaces/\(namespace)/pods?labelSelector=job-name%3D\(jobName)", "GET", nil))
+                guard let name = pods.items.first?.metadata.name else { throw K8sAPIError.commandOutputMissing }
+                let data = try await execute("/api/v1/namespaces/\(namespace)/pods/\(name)/log", "GET", nil)
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
+        throw K8sAPIError.commandTimedOut
+    }
+
+    private struct JobStatus: Decodable {
+        let status: Counts?
+        struct Counts: Decodable { let succeeded: Int?; let failed: Int? }
     }
 }

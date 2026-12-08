@@ -1,10 +1,19 @@
 import Foundation
+import Combine
 
 @Observable
 @MainActor
 final class KubernetesViewModel {
     var clusters: [CivoKubernetesCluster] = []
+    private(set) var clusterCompleteness = ListCompleteness()
     var selectedCluster: CivoKubernetesCluster?
+    /// The region and account `selectedCluster` was loaded from; an upgrade, a node replacement or a node pool
+    /// change is bound to both.
+    private(set) var selectedClusterRegion = ""
+    private(set) var selectedClusterAccount: CivoAccount?
+    let upgrades = KubernetesUpgradeController()
+    let nodeReplacements = KubernetesNodeRecycleController()
+    let nodePools = KubernetesNodePoolController()
     var isLoading = false
     var error: String?
 
@@ -15,6 +24,12 @@ final class KubernetesViewModel {
 
     var availableNetworks: [CivoNetwork] = []
     var availableSizes: [CivoSize] = []
+    /// The versions offered when creating a cluster, newest first.
+    var availableVersions: [CivoKubernetesVersion] = []
+    /// Set when the version list could not be loaded; Civo's default version is used then.
+    var versionListError: String?
+    /// Civo's marketplace list and the applications chosen in Create Cluster.
+    let marketplace: KubernetesMarketplaceController
 
     // K8s API state
     var k8sNodes: [K8sNode] = []
@@ -54,26 +69,94 @@ final class KubernetesViewModel {
     var memoryHistory: [Double] = []
     private let maxHistoryCount = 30
 
-    // Auto-firewall state
-    private var autoCreatedRuleId: String?
-    private var autoFirewallId: String?
-
-    private let service = CivoKubernetesService()
-    private let networkService = CivoNetworkService()
-    private let sizeService = CivoSizeService()
-    private let firewallService = CivoFirewallService()
-    private let ipDetector = IPDetector()
+    private struct FirewallLease {
+        let client: CivoAPIClient
+        let firewallID: String
+        let ruleID: String?
+        let label: String
+        var creationFinished: Bool
+    }
+    private var firewallLeases: [UUID: FirewallLease] = [:]
+    private let api: CivoAPIClient
+    private let detectIP: @Sendable () async throws -> String
+    private var selectedClient: CivoAPIClient?
+    private var detailLoadID = UUID()
+    private var connectionID = UUID()
     private var k8sClient: KubernetesAPIClient?
+    private var formClient: CivoAPIClient?
+    private var formLoadID = UUID()
+    private var observers: Set<AnyCancellable> = []
+
+    init(api: CivoAPIClient = .shared, marketplace: KubernetesMarketplaceController? = nil,
+         detectIP: @escaping @Sendable () async throws -> String = { try await IPDetector().detectIP() }) {
+        self.api = api
+        self.marketplace = marketplace ?? KubernetesMarketplaceController()
+        self.detectIP = detectIP
+        for name in [Notification.Name.civoAPIKeyDidChange, .civoRegionDidChange] {
+            NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.contextDidChange() }
+            }.store(in: &observers)
+        }
+    }
+
+    private func isCurrent(_ client: CivoAPIClient) -> Bool {
+        client.account == api.account && client.region == api.region
+    }
+
+    private func isCurrent(_ client: KubernetesAPIClient) -> Bool {
+        guard let selectedClient else { return false }
+        return selectedCluster != nil && k8sClient === client && !client.isInvalidated && isCurrent(selectedClient)
+    }
+
+    private func connectionIsCurrent(_ id: UUID, clusterID: String, client: CivoAPIClient) -> Bool {
+        connectionID == id && selectedCluster?.id == clusterID && isCurrent(client) && !Task.isCancelled
+    }
+
+    func contextDidChange() async {
+        detailLoadID = UUID()
+        selectedCluster = nil
+        selectedClient = nil
+        selectedClusterRegion = ""
+        selectedClusterAccount = nil
+        clusters = []
+        error = nil
+        saveError = nil
+        await disconnectFromCluster()
+    }
+
+    func invalidateCreationForm() {
+        formLoadID = UUID()
+        formClient = nil
+        availableNetworks = []
+        availableSizes = []
+        availableVersions = []
+        versionListError = nil
+        marketplace.beginForm()
+    }
+
+    /// Whether opening an active cluster connects to its Kubernetes API, which looks up the public IP, opens the
+    /// cluster firewall and fetches the kubeconfig. Demo mode never does any of that.
+    var connectsToClusterAPI = !DemoMode.isActive
 
     func refresh() async {
+        let client = api.scoped()
         isLoading = true
         error = nil
         defer { isLoading = false }
 
         do {
-            clusters = try await service.listClusters()
+            let clusterList = try await CivoKubernetesService(api: client).listClusters()
+            guard isCurrent(client) else { return }
+            clusters = clusterList.items
+            clusterCompleteness.update(with: clusterList)
         } catch {
+            guard isCurrent(client) else { return }
+            clusterCompleteness.update(after: error)
             self.error = CivoAPIError.userMessage(error)
+        }
+
+        if let clusterId = selectedCluster?.id {
+            await reloadSelectedCluster(clusterId)
         }
 
         // Also refresh K8s data if connected
@@ -82,15 +165,41 @@ final class KubernetesViewModel {
         }
     }
 
+    /// Starts a new Create Cluster form: the marketplace part is reset before anything is awaited, so nothing
+    /// from an earlier form can be chosen or sent while the lists load.
     func loadFormData() async {
+        invalidateCreationForm()
+        let client = api.scoped(), loadID = formLoadID
+        async let catalog: Void = marketplace.reload()
         do {
-            async let nets = networkService.listNetworks()
-            async let sizes = sizeService.listSizes()
-            availableNetworks = try await nets
-            availableSizes = try await sizes
+            async let networks = CivoNetworkService(api: client).listNetworks()
+            async let sizes = CivoSizeService(api: client).listSizes()
+            let values = try await (networks, sizes)
+            guard formLoadID == loadID, isCurrent(client) else { return }
+            availableNetworks = values.0
+            availableSizes = values.1.filter { $0.isOffered(for: "Kubernetes") }
+            formClient = client
         } catch {
-            Log.error("Failed to load form data: \(error.localizedDescription)")
+            guard formLoadID == loadID, isCurrent(client) else { return }
+            saveError = CivoAPIError.userMessage(error)
         }
+        do {
+            let versions = try await CivoKubernetesService(api: client).listVersions()
+            guard formLoadID == loadID, isCurrent(client) else { return }
+            availableVersions = KubernetesVersionCatalog.createOptions(in: versions)
+        } catch {
+            guard formLoadID == loadID, isCurrent(client) else { return }
+            versionListError = CivoAPIError.userMessage(error)
+        }
+        await catalog
+    }
+
+    func canCreate(name: String, size: String, network: String, version: String) -> Bool {
+        guard let formClient, isCurrent(formClient), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              availableSizes.contains(where: { $0.name == size && $0.isOffered(for: "Kubernetes") }),
+              availableNetworks.contains(where: { network.isEmpty ? $0.isDefault == true : $0.id == network }),
+              version.isEmpty || availableVersions.contains(where: { $0.version == version }) else { return false }
+        return marketplace.state.canSubmit
     }
 
     func loadClusterDetail(_ id: String) async {
@@ -98,18 +207,56 @@ final class KubernetesViewModel {
         error = nil
         defer { isLoading = false }
 
-        do {
-            selectedCluster = try await service.showCluster(id)
-        } catch {
-            self.error = CivoAPIError.userMessage(error)
-            return
-        }
+        let context = api.scoped()
+        detailLoadID = UUID()
+        let navigationID = detailLoadID
+        await disconnectFromCluster()
+        guard detailLoadID == navigationID, isCurrent(context) else { return }
+        guard await loadCluster(id, keepingSelection: false) else { return }
 
         // Auto-connect to K8s API — cancel previous connection first
         connectTask?.cancel()
-        if selectedCluster?.status.lowercased() == "active" {
+        if connectsToClusterAPI, selectedCluster?.status.lowercased() == "active" {
             let clusterId = id
             connectTask = Task { await connectToCluster(clusterId) }
+        }
+    }
+
+    /// Loads the selected cluster's detail again, for example its status after an upgrade request, without reconnecting.
+    func reloadSelectedCluster(_ id: String) async {
+        await loadCluster(id, keepingSelection: true)
+    }
+
+    /// Loads the cluster pinned to the current region and account. With `keepingSelection`, the answer is
+    /// dropped once another cluster, or none, was selected meanwhile.
+    @discardableResult
+    private func loadCluster(_ id: String, keepingSelection: Bool) async -> Bool {
+        let client: CivoAPIClient
+        if keepingSelection {
+            guard selectedCluster?.id == id, let existing = selectedClient, isCurrent(existing) else { return false }
+            client = existing
+        } else {
+            client = api.scoped()
+            selectedCluster = nil
+            selectedClient = nil
+        }
+        detailLoadID = UUID()
+        let loadID = detailLoadID
+        do {
+            let cluster = try await CivoKubernetesService(api: client).showCluster(id)
+            guard detailLoadID == loadID, isCurrent(client), !keepingSelection || selectedCluster?.id == id else { return false }
+            selectedCluster = cluster
+            selectedClient = client
+            selectedClusterRegion = client.region
+            selectedClusterAccount = client.account
+            upgrades.clusterDidLoad(cluster, region: client.region, account: client.account)
+            nodeReplacements.clusterDidLoad(cluster, region: client.region, account: client.account)
+            nodePools.clusterDidLoad(cluster, region: client.region, account: client.account)
+            return true
+        } catch {
+            guard detailLoadID == loadID, isCurrent(client) else { return false }
+            self.error = CivoAPIError.userMessage(error)
+            return false
         }
     }
 
@@ -119,62 +266,58 @@ final class KubernetesViewModel {
     // MARK: - K8s API (via kubeconfig + auto-firewall)
 
     func connectToCluster(_ clusterId: String) async {
-        isLoadingK8s = true
+        guard selectedCluster?.id == clusterId, let scoped = selectedClient, isCurrent(scoped) else { return }
+        connectionID = UUID()
+        let id = connectionID
+        k8sClient?.invalidate()
+        k8sClient = nil
+        isK8sConnected = false
         k8sError = nil
-        defer { isLoadingK8s = false }
-
-        // Fetch cluster detail fresh to avoid race with selectedCluster
-        let cluster: CivoKubernetesCluster
+        await autoCloseFirewall()
+        guard connectionIsCurrent(id, clusterID: clusterId, client: scoped) else { return }
+        isLoadingK8s = true
+        defer { if connectionID == id { isLoadingK8s = false } }
         do {
-            cluster = try await service.showCluster(clusterId)
-        } catch {
-            k8sError = CivoAPIError.userMessage(error)
-            return
-        }
-
-        // Verify this is still the selected cluster
-        guard selectedCluster?.id == clusterId else { return }
-
-        var steps: [String] = []
-        do {
-            if let fwId = cluster.firewallId {
-                await autoOpenFirewall(firewallId: fwId, port: 6443)
-                steps.append("Firewall opened")
-            } else {
-                steps.append("No firewall ID")
+            let service = CivoKubernetesService(api: scoped)
+            let cluster = try await service.showCluster(clusterId)
+            guard connectionIsCurrent(id, clusterID: clusterId, client: scoped) else { return }
+            if let firewallID = cluster.firewallId {
+                try await autoOpenFirewall(firewallID: firewallID, client: scoped, connection: id, clusterID: clusterId)
             }
-
-            // Step 2: Get kubeconfig
+            guard connectionIsCurrent(id, clusterID: clusterId, client: scoped) else {
+                await autoCloseFirewall(connection: id)
+                return
+            }
             let yaml = try await service.getKubeconfig(clusterId)
-            steps.append("Kubeconfig: \(yaml.count) chars")
-
-            // Step 3: Parse kubeconfig
-            let creds = try KubeconfigParser.parse(yaml)
-            steps.append("Parsed: server=\(creds.server), CA=\(creds.caCertPEM.count)b, cert=\(creds.clientCertPEM.count)b, key=\(creds.clientKeyPEM.count)b")
-
-            // Step 4: Cancel in-flight data loads, then invalidate previous session
-            dataLoadTask?.cancel()
-            dataLoadTask = nil
-            k8sClient?.invalidate()
-            let client = try KubernetesAPIClient(credentials: creds)
-            steps.append("Client created")
+            guard connectionIsCurrent(id, clusterID: clusterId, client: scoped) else {
+                await autoCloseFirewall(connection: id)
+                return
+            }
+            let client = try KubernetesAPIClient(credentials: KubeconfigParser.parse(yaml))
             k8sClient = client
-
-            // Step 5: Test connection
-            let nodeList = try await client.listNodes()
-            k8sNodes = nodeList.items
+            let nodes = try await client.listNodes()
+            guard connectionIsCurrent(id, clusterID: clusterId, client: scoped), isCurrent(client) else {
+                client.invalidate()
+                await autoCloseFirewall(connection: id)
+                return
+            }
+            k8sNodes = nodes.items
             isK8sConnected = true
-            steps.append("Connected: \(k8sNodes.count) nodes")
-
             await loadClusterData()
         } catch {
-            steps.append("FAILED: \(error.localizedDescription)")
-            k8sError = steps.joined(separator: " → ")
-            await autoCloseFirewall()
+            if connectionID == id {
+                k8sClient?.invalidate()
+                k8sClient = nil
+                isK8sConnected = false
+                if isCurrent(scoped) { k8sError = CivoAPIError.userMessage(error) }
+            }
+            await autoCloseFirewall(connection: id)
         }
     }
 
     func disconnectFromCluster() async {
+        connectionID = UUID()
+        isLoadingK8s = false
         connectTask?.cancel()
         connectTask = nil
         dataLoadTask?.cancel()
@@ -201,6 +344,7 @@ final class KubernetesViewModel {
         pvs = []
         configMaps = []
         secrets = []
+        helmReleases = []
         selectedNamespace = nil
         cpuHistory = []
         memoryHistory = []
@@ -210,53 +354,70 @@ final class KubernetesViewModel {
         await autoCloseFirewall()
     }
 
-    private func autoOpenFirewall(firewallId: String, port: Int) async {
+    private func autoOpenFirewall(firewallID: String, client: CivoAPIClient, connection: UUID, clusterID: String) async throws {
+        let ip = try await detectIP()
+        guard connectionIsCurrent(connection, clusterID: clusterID, client: client) else { throw CancellationError() }
+        let service = CivoFirewallService(api: client)
+        let cidr = "\(ip)/32"
+        let rules = try await service.getRulesForFirewall(firewallID, region: client.region)
+        guard connectionIsCurrent(connection, clusterID: clusterID, client: client) else { throw CancellationError() }
+        if rules.contains(where: { rule in
+            rule.cidr == cidr && (rule.startPort == "6443" || rule.ports == "6443") &&
+            rule.direction == "ingress" && rule.action == "allow" && rule.proto == "tcp" &&
+            !firewallLeases.values.contains(where: { $0.label == rule.label })
+        }) { return }
+        let label = "\(CivoAccessLabel.prefix)\(CivoAccessLabel.hostname)-k8s-api-\(connection.uuidString)"
+        firewallLeases[connection] = FirewallLease(client: client, firewallID: firewallID, ruleID: nil, label: label, creationFinished: false)
         do {
-            let ip = try await ipDetector.detectIP()
-            let label = "\(CivoAccessLabel.prefix)\(CivoAccessLabel.hostname)-k8s-api"
-            let cidr = "\(ip)/32"
-
-            let rules = try await firewallService.getRulesForFirewall(firewallId)
-            let existing = rules.first {
-                $0.cidr == cidr && ($0.startPort == "\(port)" || $0.ports == "\(port)")
-            }
-
-            if existing == nil {
-                try await firewallService.createRule(
-                    firewallId: firewallId,
-                    startPort: String(port),
-                    cidr: cidr,
-                    label: label
+            let rule = try await Task {
+                try await service.createRule(
+                    firewallId: firewallID, startPort: "6443", cidr: cidr, label: label, region: client.region
                 )
-                let updatedRules = try await firewallService.getRulesForFirewall(firewallId)
-                autoCreatedRuleId = updatedRules.first { $0.label == label && $0.cidr == cidr }?.id
-                autoFirewallId = firewallId
-                Log.info("Auto-opened firewall for K8s API port \(port)")
-            }
+            }.value
+            // The UUID label also recovers ownership if Civo accepts POST but its receipt cannot be read.
+            firewallLeases[connection] = FirewallLease(client: client, firewallID: firewallID, ruleID: rule.id, label: label, creationFinished: true)
+        } catch CivoAPIError.httpError(let status, let message) where (400...499).contains(status) && status != 408 {
+            firewallLeases[connection] = nil
+            throw CivoAPIError.httpError(status, message)
         } catch {
-            Log.error("Auto-open firewall failed: \(error.localizedDescription)")
+            firewallLeases[connection]?.creationFinished = true
+            throw error
         }
     }
 
-    private func autoCloseFirewall() async {
-        guard let ruleId = autoCreatedRuleId, let fwId = autoFirewallId else { return }
-        do {
-            try await firewallService.deleteRule(firewallId: fwId, ruleId: ruleId)
-            Log.info("Auto-closed K8s API firewall rule")
-            autoCreatedRuleId = nil
-            autoFirewallId = nil
-        } catch {
-            Log.error("Auto-close firewall failed: \(error.localizedDescription)")
-            // Keep ruleId/firewallId so we can retry on next disconnect
+    private func autoCloseFirewall(connection: UUID? = nil) async {
+        let pending = firewallLeases.filter { $0.value.creationFinished && (connection == nil || $0.key == connection) }
+        for (id, lease) in pending {
+            do {
+                try await Task {
+                    let service = CivoFirewallService(api: lease.client)
+                    let ruleIDs: [String]
+                    if let ruleID = lease.ruleID { ruleIDs = [ruleID] }
+                    else {
+                        ruleIDs = try await service.getRulesForFirewall(lease.firewallID, region: lease.client.region)
+                            .filter { $0.label == lease.label }.map(\.id)
+                    }
+                    for ruleID in ruleIDs {
+                        try await service.deleteRule(firewallId: lease.firewallID, ruleId: ruleID, region: lease.client.region)
+                    }
+                }.value
+                firewallLeases[id] = nil
+            } catch CivoAPIError.httpError(404, _) {
+                firewallLeases[id] = nil
+            } catch {
+                // Retain ownership for the next disconnect, including after an account switch.
+                k8sError = String(localized: "The temporary Kubernetes firewall rule could not be removed. Disconnect again to retry.")
+                Log.error("Kubernetes firewall cleanup failed: \(CivoAPIError.userMessage(error) ?? "cancelled")")
+            }
         }
     }
 
     func loadClusterData() async {
-        guard let client = k8sClient, !client.isInvalidated else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
 
         await loadNodes()
 
-        guard !client.isInvalidated, !Task.isCancelled else { return }
+        guard isCurrent(client), !Task.isCancelled else { return }
 
         // Load everything concurrently
         async let m: () = loadMetrics(client)
@@ -270,10 +431,13 @@ final class KubernetesViewModel {
     }
 
     func loadNodes() async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         do {
-            k8sNodes = try await client.listNodes().items
+            let result = try await client.listNodes().items
+            guard isCurrent(client) else { return }
+            k8sNodes = result
         } catch {
+            guard isCurrent(client) else { return }
             if isNetworkError(error) {
                 await reconnectIfNeeded()
             } else {
@@ -283,9 +447,11 @@ final class KubernetesViewModel {
     }
 
     func runCommand(namespace: String, command: [String]) async -> String {
-        guard let client = k8sClient else { return "Error: Not connected to K8s API" }
+        guard let client = k8sClient, isCurrent(client) else { return "Error: Not connected to K8s API" }
         do {
-            return try await client.runCommandInPod(namespace: namespace, command: command)
+            let output = try await client.runCommandInPod(namespace: namespace, command: command)
+            guard isCurrent(client) else { return "Connection changed while the command was running." }
+            return output
         } catch {
             return "Error: \(error.localizedDescription)"
         }
@@ -311,8 +477,10 @@ final class KubernetesViewModel {
     }
 
     private func loadMetrics(_ client: KubernetesAPIClient) async {
+        guard isCurrent(client) else { return }
         do {
             let metrics = try await client.getNodeMetrics()
+            guard isCurrent(client) else { return }
             nodeMetrics = metrics.items
 
             var cpuUsage = 0.0, cpuCap = 0.0, memUsage = 0.0, memCap = 0.0
@@ -335,9 +503,11 @@ final class KubernetesViewModel {
             var podCount = 0
             do {
                 let allPods = try await client.listPods()
+                guard isCurrent(client) else { return }
                 podCount = allPods.items.filter { $0.status?.phase == "Running" }.count
             } catch { /* pod count remains 0 */ }
 
+            guard isCurrent(client) else { return }
             let healthyNodes = k8sNodes.filter {
                 $0.status?.conditions?.first(where: { $0.type == "Ready" })?.status == "True"
             }.count
@@ -358,14 +528,17 @@ final class KubernetesViewModel {
             if cpuHistory.count > maxHistoryCount { cpuHistory.removeFirst() }
             if memoryHistory.count > maxHistoryCount { memoryHistory.removeFirst() }
         } catch {
+            guard isCurrent(client) else { return }
             metricsAvailable = false
             Log.info("Metrics-server not available")
         }
     }
 
     private func loadEvents(_ client: KubernetesAPIClient) async {
+        guard isCurrent(client) else { return }
         do {
             let list = try await client.listEvents(limit: 30)
+            guard isCurrent(client) else { return }
             events = list.items.sorted { ($0.lastTimestamp ?? "") > ($1.lastTimestamp ?? "") }
         } catch {
             Log.error("Load events failed: \(error.localizedDescription)")
@@ -373,29 +546,68 @@ final class KubernetesViewModel {
     }
 
     private func loadWorkloads(_ client: KubernetesAPIClient) async {
-        do { deployments = try await client.listDeployments().items }
+        guard isCurrent(client) else { return }
+        do {
+            let result = try await client.listDeployments().items
+            guard isCurrent(client) else { return }
+            deployments = result
+        }
         catch { Log.error("Deployments: \(error.localizedDescription)") }
-        do { daemonSets = try await client.listDaemonSets().items }
+        do {
+            let result = try await client.listDaemonSets().items
+            guard isCurrent(client) else { return }
+            daemonSets = result
+        }
         catch { Log.error("DaemonSets: \(error.localizedDescription)") }
-        do { statefulSets = try await client.listStatefulSets().items }
+        do {
+            let result = try await client.listStatefulSets().items
+            guard isCurrent(client) else { return }
+            statefulSets = result
+        }
         catch { Log.error("StatefulSets: \(error.localizedDescription)") }
-        do { cronJobs = try await client.listCronJobs().items }
+        do {
+            let result = try await client.listCronJobs().items
+            guard isCurrent(client) else { return }
+            cronJobs = result
+        }
         catch { Log.error("CronJobs: \(error.localizedDescription)") }
     }
 
     private func loadNetworking(_ client: KubernetesAPIClient) async {
-        do { services = try await client.listServices().items }
+        guard isCurrent(client) else { return }
+        do {
+            let result = try await client.listServices().items
+            guard isCurrent(client) else { return }
+            services = result
+        }
         catch { Log.error("Services: \(error.localizedDescription)") }
-        do { ingresses = try await client.listIngresses().items }
+        do {
+            let result = try await client.listIngresses().items
+            guard isCurrent(client) else { return }
+            ingresses = result
+        }
         catch { Log.error("Ingresses: \(error.localizedDescription)") }
-        do { namespaces = try await client.listNamespaces().items }
+        do {
+            let result = try await client.listNamespaces().items
+            guard isCurrent(client) else { return }
+            namespaces = result
+        }
         catch { Log.error("Namespaces: \(error.localizedDescription)") }
     }
 
     private func loadStorage(_ client: KubernetesAPIClient) async {
-        do { pvcs = try await client.listPVCs().items }
+        guard isCurrent(client) else { return }
+        do {
+            let result = try await client.listPVCs().items
+            guard isCurrent(client) else { return }
+            pvcs = result
+        }
         catch { Log.error("PVCs: \(error.localizedDescription)") }
-        do { pvs = try await client.listPVs().items }
+        do {
+            let result = try await client.listPVs().items
+            guard isCurrent(client) else { return }
+            pvs = result
+        }
         catch { Log.error("PVs: \(error.localizedDescription)") }
     }
 
@@ -405,34 +617,40 @@ final class KubernetesViewModel {
     }
 
     func restartPod(namespace: String, name: String, nodeName: String) async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         do {
             try await client.deletePod(namespace: namespace, pod: name)
             try? await Task.sleep(for: .seconds(1))
+            guard isCurrent(client) else { return }
             await loadPods(nodeName: nodeName)
         } catch {
+            guard isCurrent(client) else { return }
             k8sError = CivoAPIError.userMessage(error)
         }
     }
 
     func restartDeployment(namespace: String, name: String) async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         do {
             try await client.restartDeployment(namespace: namespace, name: name)
+            guard isCurrent(client) else { return }
             showSuccess = true
-            if let c = k8sClient { await loadWorkloads(c) }
+            await loadWorkloads(client)
         } catch {
+            guard isCurrent(client) else { return }
             k8sError = CivoAPIError.userMessage(error)
         }
     }
 
     func scaleDeployment(namespace: String, name: String, replicas: Int) async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         do {
             try await client.scaleDeployment(namespace: namespace, name: name, replicas: replicas)
+            guard isCurrent(client) else { return }
             showSuccess = true
-            if let c = k8sClient { await loadWorkloads(c) }
+            await loadWorkloads(client)
         } catch {
+            guard isCurrent(client) else { return }
             k8sError = CivoAPIError.userMessage(error)
         }
     }
@@ -469,16 +687,27 @@ final class KubernetesViewModel {
     // MARK: - ConfigMaps & Secrets
 
     private func loadConfig(_ client: KubernetesAPIClient) async {
-        do { configMaps = try await client.listConfigMaps().items }
+        guard isCurrent(client) else { return }
+        do {
+            let result = try await client.listConfigMaps().items
+            guard isCurrent(client) else { return }
+            configMaps = result
+        }
         catch { Log.error("ConfigMaps: \(error.localizedDescription)") }
-        do { secrets = try await client.listSecrets().items }
+        do {
+            let result = try await client.listSecrets().items
+            guard isCurrent(client) else { return }
+            secrets = result
+        }
         catch { Log.error("Secrets: \(error.localizedDescription)") }
         await loadHelmReleases(client)
     }
 
     private func loadHelmReleases(_ client: KubernetesAPIClient) async {
+        guard isCurrent(client) else { return }
         do {
             let helmSecrets = try await client.listHelmSecrets().items
+            guard isCurrent(client) else { return }
             var releases: [String: HelmRelease] = [:]
 
             for secret in helmSecrets {
@@ -510,9 +739,10 @@ final class KubernetesViewModel {
     }
 
     func getSecretData(namespace: String, name: String) async -> [String: String] {
-        guard let client = k8sClient else { return [:] }
+        guard let client = k8sClient, isCurrent(client) else { return [:] }
         do {
             let secret = try await client.getSecret(namespace: namespace, name: name)
+            guard isCurrent(client) else { return [:] }
             var decoded: [String: String] = [:]
             for (key, value) in secret.data ?? [:] {
                 if let data = Data(base64Encoded: value),
@@ -532,8 +762,10 @@ final class KubernetesViewModel {
     // MARK: - Pod Restart Alerts
 
     private func checkPodRestarts(_ client: KubernetesAPIClient) async {
+        guard isCurrent(client) else { return }
         do {
             let allPods = try await client.listPods()
+            guard isCurrent(client) else { return }
             var newCounts: [String: Int] = [:]
 
             for pod in allPods.items {
@@ -560,59 +792,113 @@ final class KubernetesViewModel {
     }
 
     func loadPods(nodeName: String) async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         isLoadingK8s = true
         k8sError = nil
         defer { isLoadingK8s = false }
 
         do {
-            nodePods = try await client.listPods(nodeName: nodeName).items
+            let result = try await client.listPods(nodeName: nodeName).items
+            guard isCurrent(client) else { return }
+            nodePods = result
         } catch {
+            guard isCurrent(client) else { return }
             k8sError = CivoAPIError.userMessage(error)
         }
     }
 
     func loadPodLog(namespace: String, pod: String) async {
-        guard let client = k8sClient else { return }
+        guard let client = k8sClient, isCurrent(client) else { return }
         isLoadingK8s = true
         k8sError = nil
         defer { isLoadingK8s = false }
 
         do {
-            podLog = try await client.getPodLogs(namespace: namespace, pod: pod)
+            let result = try await client.getPodLogs(namespace: namespace, pod: pod)
+            guard isCurrent(client) else { return }
+            podLog = result
         } catch {
+            guard isCurrent(client) else { return }
             k8sError = CivoAPIError.userMessage(error)
         }
     }
 
     func saveKubeconfig(_ clusterId: String) async -> String? {
-        do { return try await service.getKubeconfig(clusterId) }
-        catch { self.error = CivoAPIError.userMessage(error); return nil }
+        guard selectedCluster?.id == clusterId, let client = selectedClient, isCurrent(client) else { return nil }
+        do {
+            let config = try await CivoKubernetesService(api: client).getKubeconfig(clusterId)
+            guard selectedCluster?.id == clusterId, selectedClient === client, isCurrent(client) else { return nil }
+            return config
+        } catch {
+            if isCurrent(client) { self.error = CivoAPIError.userMessage(error) }
+            return nil
+        }
     }
 
     // MARK: - CRUD
 
     func createCluster(_ body: sending [String: Any]) async -> Bool {
+        guard !isSaving else { return false }
+        guard let client = formClient,
+              let name = body["name"] as? String, let size = body["target_nodes_size"] as? String,
+              let count = body["num_target_nodes"] as? Int, (1...10).contains(count),
+              ["flannel", "cilium"].contains(body["cni_plugin"] as? String ?? "flannel"),
+              canCreate(name: name, size: size, network: body["network_id"] as? String ?? "", version: body["kubernetes_version"] as? String ?? "") else {
+            saveError = String(localized: "Choose an available node size and network for the current account and region.")
+            return false
+        }
+        var body = body
+        if (body["network_id"] as? String ?? "").isEmpty {
+            body["network_id"] = availableNetworks.first(where: { $0.isDefault == true })?.id
+        }
+        let loadID = formLoadID
         isSaving = true; saveError = nil; defer { isSaving = false }
         do {
-            _ = try await service.createCluster(body)
-            isCreating = false; showSuccess = true; await refresh(); return true
-        } catch { saveError = CivoAPIError.userMessage(error); return false }
+            try await marketplace.createCluster(body, expectedContext: MarketplaceContext(account: client.account, region: client.region))
+            guard formLoadID == loadID, isCurrent(client) else {
+                saveError = String(localized: "Civo accepted the creation request for the previous account or form in \(client.region). Check that account's cluster list before retrying.")
+                return false
+            }
+            isCreating = false; showSuccess = true
+            await refresh()
+            return true
+        } catch {
+            if formLoadID == loadID, isCurrent(client) { saveError = MarketplaceFailure.message(for: error) }
+            return false
+        }
     }
 
-    func updateCluster(_ id: String, body: sending [String: Any]) async -> Bool {
+    /// Saves the labels of one pool of the cluster in `target`; see `KubernetesNodePoolController.saveLabels`.
+    func updateLabels(_ labels: [String: String], shownLabels: [String: String], ofPool poolId: String, in target: KubernetesNodePoolTarget) async -> Bool {
         isSaving = true; saveError = nil; defer { isSaving = false }
-        do {
-            _ = try await service.updateCluster(id, body: body)
+        switch await nodePools.saveLabels(labels, shownLabels: shownLabels, ofPool: poolId, in: target) {
+        case .saved:
             showSuccess = true; await refresh(); return true
-        } catch { saveError = CivoAPIError.userMessage(error); return false }
+        case .notSaved(let problem):
+            saveError = problem
+            return false
+        case .cancelled:
+            return false
+        }
     }
 
     func removeCluster(_ id: String) async -> Bool {
+        guard selectedCluster?.id == id, let client = selectedClient, isCurrent(client) else { return false }
         isLoading = true; error = nil; defer { isLoading = false }
         do {
-            try await service.removeCluster(id)
-            await refresh(); return true
-        } catch { self.error = CivoAPIError.userMessage(error); return false }
+            try await CivoKubernetesService(api: client).removeCluster(id)
+            guard selectedClient === client, isCurrent(client), selectedCluster?.id == id else {
+                self.error = String(localized: "Civo accepted the cluster deletion in \(client.region) for the previous selection.")
+                return false
+            }
+            await disconnectFromCluster()
+            selectedCluster = nil
+            selectedClient = nil
+            await refresh()
+            return true
+        } catch {
+            if isCurrent(client) { self.error = CivoAPIError.userMessage(error) }
+            return false
+        }
     }
 }

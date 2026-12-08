@@ -10,7 +10,7 @@ struct CreateObjectStoreView: View {
         Form {
             Section("Object Store Details") {
                 TextField("Name", text: $name)
-                Stepper("Max Size: \(maxSize) GB", value: $maxSize, in: 250...100000, step: 250)
+                Stepper("Max Size: \(maxSize) GB", value: $maxSize, in: 500...100000, step: 500)
             }
 
             Section("Credentials") {
@@ -21,6 +21,11 @@ struct CreateObjectStoreView: View {
                     }
                 }
                 .help("Assign existing credentials or create new ones automatically")
+                if vm.credentialCompleteness.mayBeMissingItems {
+                    Text(CivoAPIError.incompleteListMessage)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
 
             if let error = vm.saveError {
@@ -38,12 +43,8 @@ struct CreateObjectStoreView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Create") {
                     Task {
-                        var body: [String: Any] = ["name": name, "size": maxSize]
-                        if !selectedCredentialId.isEmpty,
-                           let cred = vm.credentials.first(where: { $0.id == selectedCredentialId }) {
-                            body["access_key_id"] = cred.accessKeyId ?? ""
-                        }
-                        _ = await vm.createObjectStore(body)
+                        let credential = vm.credentials.first { $0.id == selectedCredentialId }
+                        _ = await vm.createObjectStore(name: name, maxSizeGB: maxSize, accessKeyId: credential?.accessKeyId)
                     }
                 }
                 .disabled(name.isEmpty || vm.isSaving)

@@ -11,6 +11,8 @@ struct CivoKubernetesCluster: Codable, Identifiable, Sendable {
     let targetNodesSize: String?
     let builtAt: String?
     let kubernetesVersion: String?
+    /// Civo's hint that this version is available as an upgrade, as named in its Go client `civogo`.
+    let upgradeAvailableTo: String?
     let apiEndpoint: String?
     let masterIp: String?
     let dnsEntry: String?
@@ -20,6 +22,9 @@ struct CivoKubernetesCluster: Codable, Identifiable, Sendable {
     let cniPlugin: String?
     let createdAt: String?
     let pools: [CivoNodePool]?
+    /// The pools Civo was last asked for, as named in its Go client `civogo`; they differ from `pools` until
+    /// Civo has applied that request.
+    let requiredPools: [CivoNodePool]?
     let installedApplications: [CivoK8sApp]?
     let conditions: [CivoK8sCondition]?
     let kubeconfig: String?
@@ -31,6 +36,7 @@ struct CivoKubernetesCluster: Codable, Identifiable, Sendable {
         case targetNodesSize = "target_nodes_size"
         case builtAt = "built_at"
         case kubernetesVersion = "kubernetes_version"
+        case upgradeAvailableTo = "upgrade_available_to"
         case apiEndpoint = "api_endpoint"
         case masterIp = "master_ip"
         case dnsEntry = "dns_entry"
@@ -39,8 +45,16 @@ struct CivoKubernetesCluster: Codable, Identifiable, Sendable {
         case namespace
         case cniPlugin = "cni_plugin"
         case createdAt = "created_at"
+        case requiredPools = "required_pools"
         case installedApplications = "installed_applications"
         case kubeconfig
+    }
+}
+
+extension CivoKubernetesCluster {
+    /// Whether Civo reports the cluster as not yet on its desired version. The condition is named as in Civo's CLI.
+    var isUpgradeRunning: Bool {
+        conditions?.first(where: { $0.type == "ClusterVersionSync" }).map { !$0.isHealthy } ?? false
     }
 }
 
@@ -61,23 +75,45 @@ struct CivoNodePool: Codable, Identifiable, Sendable {
     }
 }
 
-struct CivoNodeTaint: Codable, Sendable {
+struct CivoNodeTaint: Codable, Equatable, Sendable {
     let key: String?
     let value: String?
     let effect: String?
 }
 
+/// An entry of `installed_applications`. Its `configuration` and `post_install` can hold generated passwords and
+/// are never read.
 struct CivoK8sApp: Codable, Identifiable, Sendable {
     let application: String?
     let name: String?
     let version: String?
     let maintainer: String?
     let description: String?
+    /// Civo's `installed`; nil when it is missing or not a boolean.
+    let installedFlag: Bool?
+    let plan: String?
 
     var id: String { name ?? application ?? "unknown-app" }
 
+    var state: InstalledApplicationState { InstalledApplicationState(installedFlag: installedFlag) }
+
+    /// The chosen plan; Civo reports an empty string for an application without one.
+    var planLabel: String? { plan?.isEmpty == false ? plan : nil }
+
     enum CodingKeys: String, CodingKey {
-        case application, name, version, maintainer, description
+        case application, name, version, maintainer, description, plan
+        case installedFlag = "installed"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        application = try container.decodeIfPresent(String.self, forKey: .application)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        version = try container.decodeIfPresent(String.self, forKey: .version)
+        maintainer = try container.decodeIfPresent(String.self, forKey: .maintainer)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        installedFlag = try? container.decode(Bool.self, forKey: .installedFlag)
+        plan = try? container.decode(String.self, forKey: .plan)
     }
 }
 

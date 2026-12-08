@@ -1,10 +1,16 @@
 import Foundation
 
 final class CivoDomainService: Sendable {
-    private let api = CivoAPIClient.shared
+    private let api: CivoAPIClient
+
+    init(api: CivoAPIClient = .shared) { self.api = api }
 
     func listDomains() async throws -> [CivoDomain] {
         try await api.getArray(path: "/dns", regionRequired: false)
+    }
+
+    func verifyDomain(_ id: String) async throws -> CivoDomain {
+        try await api.post(path: "/dns/\(id)/verify", body: [:], regionRequired: false)
     }
 
     func listRecords(_ domainId: String) async throws -> [CivoDomainRecord] {
