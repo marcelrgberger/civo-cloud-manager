@@ -68,6 +68,33 @@ struct StorageSafetyRegressionTests {
         #expect(uploads.withLock { $0 } == 0)
     }
 
+    @Test("Permission restore verifies owner and readback", arguments: ["ok", "owner", "ignored"])
+    func verifiesSecurityRestore(mode: String) async throws {
+        let written = OSAllocatedUnfairLock(initialState: Set<String>())
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StorageAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); StorageAuditStub.responseHeaders.withLock { $0 = [:] } }
+        StorageAuditStub.responseHeaders.withLock { $0 = [:] }
+        StorageAuditStub.handler.withLock { handler in
+            handler = { request in
+                let query = request.url!.query ?? ""
+                if request.httpMethod == "PUT" { written.withLock { _ = $0.insert(query) }; return (200, Data()) }
+                if query == "acl=" {
+                    if mode == "owner" { return (200, Data(String(data: ObjectBackupSecurityTests.privateACL, encoding: .utf8)!.replacingOccurrences(of: "owner", with: "different").utf8)) }
+                    return (200, written.withLock { $0.contains("acl=") } ? ObjectBackupSecurityTests.publicACL : ObjectBackupSecurityTests.privateACL)
+                }
+                return (200, mode != "ignored" && written.withLock { $0.contains("tagging=") } ? ObjectBackupSecurityTests.tags : Data("<Tagging><TagSet/></Tagging>".utf8))
+            }
+        }
+        let client = S3Client(endpoint: "storage.invalid", accessKey: "test", secretKey: "test", session: session)
+        do {
+            try await client.restoreObjectSecurity(S3ObjectSecurity(acl: ObjectBackupSecurityTests.publicACL, tags: ObjectBackupSecurityTests.tags), bucket: "photos", key: "file")
+            #expect(mode == "ok")
+        } catch S3Error.securityMismatch { #expect(mode != "ok") }
+        if mode == "owner" { #expect(written.withLock { $0.isEmpty }) }
+    }
+
     @Test("Vault names isolate accounts and regions while protecting legacy vaults")
     func scopedVaultNames() {
         let first = ObjectStorePauseService.newVaultName(credentialID: "first", region: "LON1")
@@ -364,7 +391,7 @@ struct StorageSafetyRegressionTests {
         #expect(vm.saveError == nil)
     }
 
-    @Test("Pause preserves the original when metadata fails or a backup already exists", arguments: ["manifest", "backup", "changed", "prefixed", "vault", "large"])
+    @Test("Pause preserves the original when metadata fails or a backup already exists", arguments: ["manifest", "backup", "changed", "prefixed", "vault", "large", "denied"])
     func recordsBackupBeforeDelete(failure: String) async throws {
         let backupExists = failure == "backup"
         let vaultReads = OSAllocatedUnfairLock(initialState: 0)
@@ -395,7 +422,13 @@ struct StorageSafetyRegressionTests {
                 if failure == "large", path == "/photos" {
                     return (200, Data("<ListBucketResult><Contents><Key>large</Key><Size>67108865</Size></Contents></ListBucketResult>".utf8))
                 }
-                if failure == "prefixed" {
+                if failure == "prefixed" || failure == "denied" {
+                    if path == "/photos/paused/photos/file", request.url?.query == "acl=" {
+                        return failure == "denied" ? (403, Data()) : (200, ObjectBackupSecurityTests.privateACL)
+                    }
+                    if path == "/photos/paused/photos/file", request.url?.query == "tagging=" {
+                        return (200, ObjectBackupSecurityTests.tags)
+                    }
                     if path == "/photos" { return (200, Data("<ListBucketResult><Contents><Key>paused/photos/file</Key><Size>1</Size></Contents></ListBucketResult>".utf8)) }
                     if path == "/photos/paused/photos/file" { return (200, Data("x".utf8)) }
                     if path == "/civo-cloud-manager" {
@@ -420,10 +453,11 @@ struct StorageSafetyRegressionTests {
         let credential = CivoObjectStoreCredential(id: "original-key", name: nil, accessKeyId: "test", secretAccessKeyId: "test", status: nil, suspended: nil)
         do { try await service.pauseStore(store, credential: credential) { _ in }; Issue.record("Expected manifest failure") }
         catch S3Error.httpError(400, _) { }
+        catch S3Error.httpError(403, _) { #expect(failure == "denied") }
         catch S3Error.copySizeLimit { #expect(failure == "large") }
         catch is PauseError { #expect(failure == "backup" || failure == "changed" || failure == "vault") }
         catch { Issue.record("Unexpected failure: \(error)") }
-        if backupExists || failure == "vault" || failure == "large" {
+        if backupExists || failure == "vault" || failure == "large" || failure == "denied" {
             #expect(mutations.withLock { $0 }.isEmpty)
         } else if failure == "manifest" || failure == "prefixed" {
             #expect(mutations.withLock { $0 }.contains("PUT /civo-cloud-manager/paused/manifest.json"))
@@ -459,5 +493,24 @@ struct BackupCompletionValidationTests {
         #expect(throws: PauseError.self) { try entry.validateBackup([S3Object(key: "paused/photos/different", size: 1, lastModified: "")]) }
         #expect(throws: PauseError.self) { try entry.validateBackup([]) }
         #expect(entry.originalMaxSize == 1000)
+    }
+}
+
+@Suite("Object backup security")
+struct ObjectBackupSecurityTests {
+    static let privateACL = Data("<AccessControlPolicy><Owner><ID>owner</ID></Owner><AccessControlList><Grant><Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CanonicalUser\"><ID>owner</ID></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>".utf8)
+    static let publicACL = Data("<AccessControlPolicy><Owner><ID>owner</ID></Owner><AccessControlList><Grant><Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CanonicalUser\"><ID>owner</ID></Grantee><Permission>FULL_CONTROL</Permission></Grant><Grant><Grantee xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"Group\"><URI>http://acs.amazonaws.com/groups/global/AllUsers</URI></Grantee><Permission>READ</Permission></Grant></AccessControlList></AccessControlPolicy>".utf8)
+    static let tags = Data("<Tagging><TagSet><Tag><Key>owner</Key><Value>A&amp;B</Value></Tag></TagSet></Tagging>".utf8)
+
+    @Test("Backup security distinguishes public grants and compares tags without losing XML escapes")
+    func permissions() throws {
+        let publicObject = S3ObjectSecurity(acl: Self.publicACL, tags: Self.tags)
+        let privateObject = S3ObjectSecurity(acl: Self.privateACL, tags: Self.tags)
+        #expect(try !publicObject.isPrivate())
+        #expect(try privateObject.isPrivate())
+        #expect(try !publicObject.matches(privateObject))
+        #expect(try publicObject.matches(publicObject))
+        #expect(try !publicObject.matches(S3ObjectSecurity(acl: Self.publicACL, tags: Data("<Tagging><TagSet/></Tagging>".utf8))))
+        #expect(throws: (any Error).self) { try S3ObjectSecurity(acl: Data("<unexpected/>".utf8), tags: Self.tags).isPrivate() }
     }
 }

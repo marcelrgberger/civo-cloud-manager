@@ -75,7 +75,7 @@ final class S3Client: Sendable {
             throw S3Error.invalidResponse
         }
         let preserved = Set(["content-type", "content-encoding", "cache-control", "content-disposition", "content-language", "expires", "x-amz-website-redirect-location"])
-        var metadata: [String: String] = [:]
+        var metadata: [String: String] = ["x-amz-acl": "private"]
         for (name, value) in response.allHeaderFields {
             guard let name = name as? String, let value = value as? String else { continue }
             let key = name.lowercased()
@@ -84,6 +84,23 @@ final class S3Client: Sendable {
         try Task.checkCancellation()
         let _ = try await destination.rawRequest(method: "PUT", bucket: destinationBucket, path: "/\(destinationKey)", body: data, contentType: metadata.removeValue(forKey: "content-type"), metadata: metadata)
         return data.count
+    }
+
+    func readObjectSecurity(bucket: String, key: String) async throws -> S3ObjectSecurity {
+        let (acl, _) = try await rawRequest(method: "GET", bucket: bucket, path: "/\(key)", query: "acl=", maximumResponseBytes: 1024 * 1024)
+        let (tags, _) = try await rawRequest(method: "GET", bucket: bucket, path: "/\(key)", query: "tagging=", maximumResponseBytes: 1024 * 1024)
+        let security = S3ObjectSecurity(acl: acl, tags: tags)
+        try security.validate()
+        return security
+    }
+
+    func restoreObjectSecurity(_ security: S3ObjectSecurity, bucket: String, key: String) async throws {
+        try security.validate()
+        let current = try await readObjectSecurity(bucket: bucket, key: key)
+        guard try current.ownerID() == security.ownerID() else { throw S3Error.securityMismatch }
+        _ = try await rawRequest(method: "PUT", bucket: bucket, path: "/\(key)", query: "tagging=", body: security.tags, contentType: "application/xml")
+        _ = try await rawRequest(method: "PUT", bucket: bucket, path: "/\(key)", query: "acl=", body: security.acl, contentType: "application/xml")
+        guard try await readObjectSecurity(bucket: bucket, key: key).matches(security) else { throw S3Error.securityMismatch }
     }
 
     func headObject(bucket: String, key: String) async throws -> (size: Int, contentType: String) {
@@ -338,16 +355,78 @@ enum S3XMLParser {
 
 enum S3Error: LocalizedError {
     case copySizeLimit
+    case securityMismatch
     case invalidURL(String)
     case invalidResponse
     case httpError(Int, String)
 
     var errorDescription: String? {
         switch self {
+        case .securityMismatch: return String(localized: "Object ownership, permissions or tags could not be preserved. Backup data has been kept.")
         case .copySizeLimit: return String(localized: "Pause and restore support objects up to 64 MiB each. No source data was deleted. Use an external S3 transfer tool for larger objects.")
         case .invalidURL(let url): return "Invalid S3 URL: \(url)"
         case .invalidResponse: return "Invalid S3 response"
         case .httpError(let code, let msg): return "S3 error (\(code)): \(msg)"
         }
+    }
+}
+
+struct S3ObjectSecurity: Codable, Equatable, Sendable {
+    let acl: Data
+    let tags: Data
+
+    private struct Grant: Hashable {
+        let type: String
+        let identity: String
+        let permission: String
+    }
+
+    private func root(_ data: Data, named name: String) throws -> XMLElement {
+        guard let text = String(data: data, encoding: .utf8),
+              !text.localizedCaseInsensitiveContains("<!DOCTYPE"),
+              let root = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]).rootElement(),
+              root.localName == name else { throw S3Error.invalidResponse }
+        return root
+    }
+
+    private func policy() throws -> (owner: String, grants: Set<Grant>) {
+        let root = try root(acl, named: "AccessControlPolicy")
+        guard let owner = root.elements(forName: "Owner").first?.elements(forName: "ID").first?.stringValue, !owner.isEmpty,
+              let list = root.elements(forName: "AccessControlList").first else { throw S3Error.invalidResponse }
+        var grants: Set<Grant> = []
+        for grant in list.elements(forName: "Grant") {
+            guard let grantee = grant.elements(forName: "Grantee").first,
+                  let type = grantee.attributes?.first(where: { $0.localName == "type" })?.stringValue,
+                  let field = ["CanonicalUser": "ID", "Group": "URI", "AmazonCustomerByEmail": "EmailAddress"][type],
+                  let identity = grantee.elements(forName: field).first?.stringValue, !identity.isEmpty,
+                  let permission = grant.elements(forName: "Permission").first?.stringValue,
+                  ["FULL_CONTROL", "READ", "WRITE", "READ_ACP", "WRITE_ACP"].contains(permission) else { throw S3Error.invalidResponse }
+            grants.insert(Grant(type: type, identity: identity, permission: permission))
+        }
+        guard !grants.isEmpty else { throw S3Error.invalidResponse }
+        return (owner, grants)
+    }
+
+    private func tagSet() throws -> [String: String] {
+        let root = try root(tags, named: "Tagging")
+        guard let set = root.elements(forName: "TagSet").first else { throw S3Error.invalidResponse }
+        var result: [String: String] = [:]
+        for tag in set.elements(forName: "Tag") {
+            guard let key = tag.elements(forName: "Key").first?.stringValue, !key.isEmpty,
+                  let value = tag.elements(forName: "Value").first?.stringValue,
+                  result.updateValue(value, forKey: key) == nil else { throw S3Error.invalidResponse }
+        }
+        return result
+    }
+
+    func validate() throws { _ = try policy(); _ = try tagSet() }
+    func ownerID() throws -> String { try policy().owner }
+    func isPrivate() throws -> Bool {
+        let policy = try policy()
+        return policy.grants == [Grant(type: "CanonicalUser", identity: policy.owner, permission: "FULL_CONTROL")]
+    }
+    func matches(_ other: S3ObjectSecurity) throws -> Bool {
+        let first = try policy(), second = try other.policy()
+        return try first.owner == second.owner && first.grants == second.grants && tagSet() == other.tagSet()
     }
 }
