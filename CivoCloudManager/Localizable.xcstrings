@@ -58706,7 +58706,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DB-Disk (GB)"
+            "value" : "DB-Festplatte (GB)"
           }
         },
         "es" : {
@@ -98158,7 +98158,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese Regel erlaubt derzeit Verbindungen von deiner öffentlichen IP-Adresse. Nach der Änderung verlierst du eventuell den Zugang zur Instanz."
+            "value" : "Diese Regel erlaubt derzeit Verbindungen von deiner öffentlichen IP-Adresse. Die Änderung kann dir den Zugang zur Instanz kosten."
           }
         },
         "es" : {
@@ -136080,13 +136080,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geschätzt für diesen Monat"
+            "value" : "Bisher in diesem Monat geschätzt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Estimated for this month"
+            "value" : "Estimated so far this month"
           }
         },
         "es" : {
@@ -136988,7 +136988,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Upgrade…"
+            "value" : "Aktualisieren…"
           }
         },
         "es" : {
