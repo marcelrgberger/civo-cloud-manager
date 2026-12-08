@@ -5633,6 +5633,39 @@ struct KubernetesVersionListTests {
 
 @Suite("Object store credential request boundary", .serialized)
 struct ObjectStoreCredentialRequestTests {
+    @Test("Object store creation sends the capacity field and optional credential", arguments: [500, 1000, 100000])
+    func createCapacityContract(size: Int) async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [(URLRequest, Data)]())
+        CredentialRequestStub.handler.withLock { handler in
+            handler = { request in
+                let body = Self.body(of: request)
+                requests.withLock { $0.append((request, body)) }
+                return (200, Data(#"{"id":"bucket","name":"test-store"}"#.utf8))
+            }
+        }
+        defer { CredentialRequestStub.handler.withLock { $0 = nil } }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CredentialRequestStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CivoAPIClient(session: session, settingsAPIKey: { "test-dummy" }, settingsRegion: { "LON1" }, diagnostic: { _ in })
+        let service = CivoObjectStoreService(api: client)
+        for credential: String? in [nil, "test-access-key"] {
+            _ = try await service.createObjectStore(name: "test-store", maxSizeGB: size, accessKeyId: credential)
+        }
+        let sent = requests.withLock { $0 }
+        #expect(sent.count == 2)
+        for (index, entry) in sent.enumerated() {
+            #expect(entry.0.httpMethod == "POST")
+            #expect(entry.0.url?.path == "/v2/objectstores")
+            let body = try #require(JSONSerialization.jsonObject(with: entry.1) as? [String: Any])
+            #expect(body["name"] as? String == "test-store")
+            #expect(body["max_size_gb"] as? Int == size)
+            #expect(body["size"] == nil)
+            #expect(body["access_key_id"] as? String == (index == 0 ? nil : "test-access-key"))
+        }
+    }
+
     @Test("Real service uses PATCH, a pinned account and region, and only the documented body fields")
     func patchContract() async throws {
         let requests = OSAllocatedUnfairLock(initialState: [URLRequest]())

@@ -169,7 +169,7 @@ struct ObjectStoreDetailView: View {
     private var resizeSection: some View {
         GroupBox("Resize") {
             VStack(alignment: .leading, spacing: 12) {
-                Stepper("New Size: \(newSize) GB", value: $newSize, in: 250...100000, step: 250)
+                Stepper("New Size: \(newSize) GB", value: $newSize, in: 500...100000, step: 500)
                 if newSize != (store.maxSize ?? 500) {
                     Button {
                         isResizing = true

@@ -84,12 +84,11 @@ final class ObjectStorePauseService: Sendable {
         if let existing = try await findVault() {
             vault = existing
         } else {
-            let body: [String: Any] = [
-                "name": Self.vaultName,
-                "size": Self.defaultVaultSize,
-                "access_key_id": credential.accessKeyId ?? ""
-            ]
-            vault = try await storeService.createObjectStore(body)
+            vault = try await storeService.createObjectStore(
+                name: Self.vaultName,
+                maxSizeGB: Self.defaultVaultSize,
+                accessKeyId: credential.accessKeyId
+            )
             Log.info("Created vault store: \(vault.name)")
 
             try await waitForStoreReady(vault.id)
@@ -386,20 +385,18 @@ final class ObjectStorePauseService: Sendable {
     }
 
     private func createStoreWithCredential(_ paused: PausedObjectStore) async throws -> CivoObjectStore {
-        var body: [String: Any] = [
-            "name": paused.originalName,
-            "size": paused.originalMaxSize
-        ]
-
         let resolvedAccessKey = try await resolveAccessKey(for: paused)
         if let ak = resolvedAccessKey {
-            body["access_key_id"] = ak
             Log.info("Resume: resolved access_key_id=***\(ak.suffix(4)) for '\(paused.originalName)'")
         } else {
             Log.error("Resume: could not resolve access key for '\(paused.originalName)' — API will create new credential!")
         }
 
-        let newStore = try await storeService.createObjectStore(body)
+        let newStore = try await storeService.createObjectStore(
+            name: paused.originalName,
+            maxSizeGB: paused.originalMaxSize,
+            accessKeyId: resolvedAccessKey
+        )
         try await waitForStoreReady(newStore.id)
         return try await storeService.showObjectStore(newStore.id)
     }
