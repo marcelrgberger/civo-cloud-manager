@@ -318,3 +318,41 @@ struct ReservedIPLoadBalancerTests {
         #expect(ReservedIPRules.eligibilityError(for: .unassign, assignment: try ip("future-type").assignment) == .targetNotIdentifiable)
     }
 }
+
+@Suite("API health contracts")
+struct APIHealthContractTests {
+    @Test("Health checks pin context, decode responses and distinguish unsupported services", arguments: [false, true])
+    func scopedHealth(objectStoresSupported: Bool) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let key = OSAllocatedUnfairLock(initialState: "original")
+        let paths = OSAllocatedUnfairLock(initialState: [String]())
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                let path = request.url!.path
+                paths.withLock { $0.append(path) }
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "bearer original")
+                let requestedRegion = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "region" }?.value
+                #expect(requestedRegion == nil || requestedRegion == "LON1")
+                if path == "/v2/regions" {
+                    region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" }
+                    return (200, Data("[{\"code\":\"lon1\",\"name\":\"London\",\"features\":{\"object_store\":\(objectStoresSupported)},\"out_of_capacity\":false}]".utf8))
+                }
+                if path == "/v2/objectstores" { return (403, Data("{}".utf8)) }
+                if path == "/v2/volumes" { return (200, Data("not json".utf8)) }
+                return (200, Data("[]".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { key.withLock { $0 } }, settingsRegion: { region.withLock { $0 } }, diagnostic: { _ in })
+        let results = await CivoAPIHealthService(api: api).checkAll()
+        let storage = try #require(results.first { $0.path == "/objectstores" })
+        #expect(storage.outcome == (objectStoresSupported ? .failed : .unsupported))
+        #expect(paths.withLock { $0.contains("/v2/objectstores") } == objectStoresSupported)
+        #expect(results.first { $0.path == "/volumes" }?.outcome == .failed)
+    }
+}
