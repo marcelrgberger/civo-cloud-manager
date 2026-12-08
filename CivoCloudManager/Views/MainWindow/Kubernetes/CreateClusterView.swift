@@ -70,10 +70,10 @@ struct CreateClusterView: View {
         .navigationTitle("Create Kubernetes Cluster")
         .task { await vm.loadFormData() }
         .onReceive(NotificationCenter.default.publisher(for: .civoAPIKeyDidChange)) { _ in
-            Task { await vm.marketplace.reload() }
+            resetContext()
         }
         .onReceive(NotificationCenter.default.publisher(for: .civoRegionDidChange)) { _ in
-            Task { await vm.marketplace.reload() }
+            resetContext()
         }
         .sheet(isPresented: $isChoosingApplications) {
             MarketplacePickerView(vm: vm)
@@ -96,9 +96,18 @@ struct CreateClusterView: View {
                         _ = await vm.createCluster(body)
                     }
                 }
-                .disabled(name.isEmpty || vm.isSaving || !vm.marketplace.state.canSubmit)
+                .disabled(vm.isSaving || !vm.canCreate(name: name, size: nodeSize, network: networkId, version: kubernetesVersion))
             }
         }
+    }
+
+    private func resetContext() {
+        networkId = ""
+        nodeSize = ""
+        kubernetesVersion = ""
+        isChoosingApplications = false
+        vm.invalidateCreationForm()
+        Task { await vm.loadFormData() }
     }
 
     private var marketplaceSection: some View {

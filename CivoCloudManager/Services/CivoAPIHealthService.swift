@@ -43,7 +43,7 @@ struct CivoAPIHealthService: Sendable {
         results += await resource("/ips", CivoReservedIP.self, paginated: true, detail: CivoReservedIP.self)
         results += await resource("/loadbalancers", CivoLoadBalancer.self, available: features["loadbalancer"], detail: CivoLoadBalancer.self)
         results += await resource("/dns", CivoDomain.self, global: true, suffix: "/records", detail: [CivoDomainRecord].self)
-        results += await resource("/firewalls", CivoFirewall.self, suffix: "/rules", detail: [CivoRule].self)
+        results += await resource("/firewalls", CivoFirewall.self, suffix: "/rules", detail: [CivoRule]?.self)
         return results
     }
 
