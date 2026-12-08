@@ -254,8 +254,8 @@ struct StorageSafetyRegressionTests {
         #expect(throws: (any Error).self) { try S3XMLParser.parseListResult(Data("<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>".utf8)) }
     }
 
-    @Test("Orphan repair preserves backups when only the active store name matches", arguments: [false, true])
-    func preservesOrphanBackup(tracked: Bool) async throws {
+    @Test("Orphan repair preserves backups when only the active store name matches", arguments: [false, true], [false, true])
+    func preservesOrphanBackup(tracked: Bool, empty: Bool) async throws {
         let deleted = OSAllocatedUnfairLock(initialState: [String]())
         let manifestWritten = OSAllocatedUnfairLock(initialState: false)
         let config = URLSessionConfiguration.ephemeral
@@ -285,6 +285,7 @@ struct StorageSafetyRegressionTests {
                 if query.contains(where: { $0.name == "delimiter" && $0.value == "/" }) {
                     return (200, Data("<ListBucketResult><CommonPrefixes><Prefix>paused/photos/</Prefix></CommonPrefixes></ListBucketResult>".utf8))
                 }
+                if empty { return (200, Data("<ListBucketResult/>".utf8)) }
                 return (200, Data("<ListBucketResult><Contents><Key>paused/photos/only-backup</Key><Size>1</Size></Contents></ListBucketResult>".utf8))
             }
         }
@@ -293,6 +294,7 @@ struct StorageSafetyRegressionTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = ObjectStorePauseService(storeService: CivoObjectStoreService(api: api), session: session, manifestDirectory: directory)
         do { _ = try await service.loadPausedStores() } catch { }
+        if tracked { #expect(!manifestWritten.withLock { $0 }, "Unproven empty backups must retain their manifest") }
         if !tracked { #expect(manifestWritten.withLock { $0 }, "The test must reach orphan recovery and its manifest update") }
         #expect(deleted.withLock { $0 }.isEmpty, "A same-name active store is not proof of restoration")
     }
@@ -426,6 +428,9 @@ struct StorageSafetyRegressionTests {
         } else if failure == "manifest" || failure == "prefixed" {
             #expect(mutations.withLock { $0 }.contains("PUT /civo-cloud-manager/paused/manifest.json"))
         }
+        if failure == "prefixed" {
+            #expect(!mutations.withLock { $0 }.contains("PUT /civo-cloud-manager/paused/photos/paused/photos/file"), "No object copy before durable backup intent")
+        }
         #expect(!mutations.withLock { $0 }.contains("DELETE /v2/objectstores/original"))
     }
 
@@ -439,5 +444,20 @@ struct RecoveredBackupCapacityTests {
     ])
     func capacity(input: (Int64, Int)) {
         #expect(ObjectStorePauseService.recoveredCapacity(bytes: input.0) == input.1)
+    }
+}
+
+@Suite("Backup completion validation")
+struct BackupCompletionValidationTests {
+    @Test("Incomplete state and a changed key cannot pass a matching count and byte total")
+    func rejectsIncompleteInventory() throws {
+        var entry = PausedObjectStore(id: "backup", originalName: "photos", originalMaxSize: 1000, credentialId: nil, accessKeyId: nil, region: "LON1", endpoint: "storage.invalid", pausedAt: Date(), fileCount: 1, totalSizeBytes: 1, vaultPrefix: "paused/photos/", backupVerified: false, inventory: [.init(key: "original", size: 1)])
+        let original = [S3Object(key: "paused/photos/original", size: 1, lastModified: "")]
+        #expect(throws: PauseError.self) { try entry.validateBackup(original) }
+        entry.backupVerified = true
+        try entry.validateBackup(original)
+        #expect(throws: PauseError.self) { try entry.validateBackup([S3Object(key: "paused/photos/different", size: 1, lastModified: "")]) }
+        #expect(throws: PauseError.self) { try entry.validateBackup([]) }
+        #expect(entry.originalMaxSize == 1000)
     }
 }

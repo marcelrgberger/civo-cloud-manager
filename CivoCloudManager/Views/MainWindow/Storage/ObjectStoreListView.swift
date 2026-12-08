@@ -131,6 +131,9 @@ struct ObjectStoreListView: View {
                                     .foregroundStyle(.orange)
 
                                 VStack(alignment: .leading, spacing: 2) {
+                                    if paused.backupVerified == false {
+                                        Text("Incomplete or unverified backup").foregroundStyle(.orange).font(.caption)
+                                    }
                                     Text(paused.originalName)
                                         .fontWeight(.medium)
                                     Text("\(paused.fileCount) files, \(paused.totalSizeDisplay) — paused \(paused.pausedAtDisplay)")
@@ -159,7 +162,8 @@ struct ObjectStoreListView: View {
                                                         id: paused.id, originalName: paused.originalName, originalMaxSize: paused.originalMaxSize,
                                                         credentialId: cred.id, accessKeyId: cred.accessKeyId,
                                                         region: paused.region, endpoint: paused.endpoint, pausedAt: paused.pausedAt,
-                                                        fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix
+                                                        fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix,
+                                                        backupVerified: paused.backupVerified, inventory: paused.inventory
                                                     )
                                                     Task {
                                                         await vm.assignCredentialAndResume(paused, credentialId: cred.id, accessKeyId: cred.accessKeyId)

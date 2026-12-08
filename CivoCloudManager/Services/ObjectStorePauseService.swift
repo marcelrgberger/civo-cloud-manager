@@ -174,30 +174,23 @@ final class ObjectStorePauseService: Sendable {
         let totalFiles = allObjects.count
         let totalBytes = Int64(allObjects.reduce(0) { $0 + $1.size })
 
-        if totalFiles == 0 {
-            // Persist recovery metadata before deleting even an empty store.
-            let entry = PausedObjectStore(
-                id: UUID().uuidString,
-                originalName: store.name,
-                originalMaxSize: store.maxSize ?? Self.defaultVaultSize,
-                credentialId: credential.id,
-                accessKeyId: credential.accessKeyId,
-                region: region,
-                endpoint: sourceEndpoint,
-                pausedAt: Date(),
-                fileCount: 0,
-                totalSizeBytes: 0,
-                vaultPrefix: "\(Self.pausedPrefix)\(store.name)/"
-            )
-            try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
-            try await verifySourceUnchanged(client: sourceClient, bucket: store.name, snapshot: allObjects)
-            try Task.checkCancellation()
-
-            progress(PauseProgress(phase: .deleting, currentFile: 0, totalFiles: 0, currentFileName: store.name, bytesCopied: 0, bytesTotal: 0))
-            try await storeService.removeObjectStore(store.id)
-            progress(PauseProgress(phase: .completed, currentFile: 0, totalFiles: 0, currentFileName: "", bytesCopied: 0, bytesTotal: 0))
-            return
-        }
+        // Persist the intended inventory before any object copy, including empty backups.
+        var entry = PausedObjectStore(
+            id: UUID().uuidString,
+            originalName: store.name,
+            originalMaxSize: store.maxSize ?? Self.defaultVaultSize,
+            credentialId: credential.id,
+            accessKeyId: credential.accessKeyId,
+            region: region,
+            endpoint: sourceEndpoint,
+            pausedAt: Date(),
+            fileCount: totalFiles,
+            totalSizeBytes: totalBytes,
+            vaultPrefix: vaultPrefix,
+            backupVerified: false,
+            inventory: allObjects.map { .init(key: $0.key, size: $0.size) }
+        )
+        try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
 
         // 4. Ensure vault has enough space
         let requiredGB = Int(totalBytes / (1024 * 1024 * 1024)) + 1
@@ -231,22 +224,9 @@ final class ObjectStorePauseService: Sendable {
         let vaultObjects = try await vaultClient.listAllObjects(bucket: vault.name, prefix: vaultPrefix)
         try verifyObjects(source: allObjects, copied: vaultObjects, sourcePrefix: "", copiedPrefix: vaultPrefix)
 
-        // Recovery metadata must be durable before the original store is removed.
-        let entry = PausedObjectStore(
-            id: UUID().uuidString,
-            originalName: store.name,
-            originalMaxSize: store.maxSize ?? Self.defaultVaultSize,
-            credentialId: store.credentialId,
-            accessKeyId: store.accessKeyId,
-            region: region,
-            endpoint: sourceEndpoint,
-            pausedAt: Date(),
-            fileCount: totalFiles,
-            totalSizeBytes: totalBytes,
-            vaultPrefix: vaultPrefix
-        )
-        try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
         try await verifySourceUnchanged(client: sourceClient, bucket: store.name, snapshot: allObjects)
+        entry.backupVerified = true
+        try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
         try Task.checkCancellation()
 
         // 8. Delete original store
@@ -288,13 +268,7 @@ final class ObjectStorePauseService: Sendable {
         let totalFiles = vaultObjects.count
         let totalBytes = Int64(vaultObjects.reduce(0) { $0 + $1.size })
 
-        // Validate vault contents match manifest metadata
-        if paused.fileCount > 0 && totalFiles == 0 {
-            throw PauseError.vaultDataMissing(paused.originalName)
-        }
-        if paused.fileCount > 0 && totalFiles < paused.fileCount {
-            throw PauseError.vaultDataIncomplete(paused.originalName, expected: paused.fileCount, actual: totalFiles)
-        }
+        try paused.validateBackup(vaultObjects)
 
         // 3. Recreate the original store only when its name is unoccupied.
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Creating \(paused.originalName)...", bytesCopied: 0, bytesTotal: 0))
@@ -485,18 +459,6 @@ final class ObjectStorePauseService: Sendable {
                 idsToRemove.insert(stale.id)
                 repaired = true
                 Log.info("Cleaned up fully restored store: \(stale.originalName)")
-            } else {
-                // No .restored flag — only clean if vault folder is verifiably empty (not a listing error)
-                do {
-                    let vaultFiles = try await client.listAllObjects(bucket: vault.name, prefix: stale.vaultPrefix)
-                    if vaultFiles.isEmpty {
-                        idsToRemove.insert(stale.id)
-                        repaired = true
-                        Log.info("Cleaned up restored store (empty vault folder): \(stale.originalName)")
-                    }
-                } catch {
-                    Log.warning("Could not verify vault contents for '\(stale.originalName)': \(error.localizedDescription)")
-                }
             }
         }
         if !idsToRemove.isEmpty {
@@ -523,7 +485,8 @@ final class ObjectStorePauseService: Sendable {
                 pausedAt: Date(),
                 fileCount: objects.count,
                 totalSizeBytes: totalBytes,
-                vaultPrefix: prefix
+                vaultPrefix: prefix,
+                backupVerified: false
             )
             manifest.stores.append(entry)
             repaired = true
@@ -607,7 +570,8 @@ final class ObjectStorePauseService: Sendable {
                 id: old.id, originalName: old.originalName, originalMaxSize: old.originalMaxSize,
                 credentialId: credentialId, accessKeyId: accessKeyId,
                 region: old.region, endpoint: old.endpoint, pausedAt: old.pausedAt,
-                fileCount: old.fileCount, totalSizeBytes: old.totalSizeBytes, vaultPrefix: old.vaultPrefix
+                fileCount: old.fileCount, totalSizeBytes: old.totalSizeBytes, vaultPrefix: old.vaultPrefix,
+                backupVerified: old.backupVerified, inventory: old.inventory
             )
             let data = try JSONEncoder.pauseEncoder.encode(manifest)
             try await client.uploadObject(bucket: vault.name, key: Self.manifestKey, data: data, contentType: "application/json")
@@ -756,9 +720,11 @@ enum PauseError: LocalizedError {
     case backupAlreadyExists(String)
     case sourceChanged
     case protectedVault
+    case backupNotVerified
 
     var errorDescription: String? {
         switch self {
+        case .backupNotVerified: return String(localized: "This backup is incomplete or its original inventory is unknown. Automatic restore is blocked. Keep the source and vault data, and inspect them with an S3 client before discarding anything.")
         case .protectedVault: return String(localized: "The backup vault cannot be paused.")
         case .sourceChanged: return String(localized: "The source changed during backup. It has not been deleted. Stop all writes before pausing and keep or explicitly discard the incomplete backup.")
         case .missingCredentials: return "Missing object store credentials"
