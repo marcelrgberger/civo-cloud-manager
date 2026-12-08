@@ -65,13 +65,17 @@ enum ObjectStoreCredentialEligibility {
     }
 }
 
-enum ObjectStoreCredentialChangeError: Error, Equatable {
+enum ObjectStoreCredentialChangeError: LocalizedError, Equatable {
+    case providerUnsupported
     case accessRevoked, contextChanged, reload, storeChanged, unavailable, incomplete
     case pauseBusy, saveBusy, transferBusy, inactive, vault, unconfirmed
     case authentication, permission, notFound, rejected, rateLimit, requestFailed, cancelled
 
+    var errorDescription: String? { message }
+
     var message: String {
         switch self {
+        case .providerUnsupported: String(localized: "Civo currently does not support changing an existing object store's credential. Select the credential when creating a store.")
         case .accessRevoked: String(localized: "Changing credentials requires Full Access.")
         case .contextChanged: String(localized: "The account or region changed. Reopen the credential change. Nothing was sent.")
         case .reload: String(localized: "Reload the storage list first.")
@@ -256,6 +260,9 @@ final class ObjectStoreCredentialSwitcher {
     private func dispatch(_ target: ObjectStoreCredentialTarget, sessionId: UUID, accessKey: String, apiKey: String) async -> ObjectStoreCredentialChangeOutcome {
         do {
             _ = try await api.changeCredential(of: target.storeId, to: accessKey, region: target.context.region, apiKey: apiKey)
+        } catch ObjectStoreCredentialChangeError.providerUnsupported {
+            if session?.id == sessionId { message = ObjectStoreCredentialChangeError.providerUnsupported.message }
+            return .failed
         } catch CivoAPIError.httpError(let code, _) where [401, 403, 404, 422, 429].contains(code) {
             if session?.id == sessionId { message = ObjectStoreCredentialChangeError.from(CivoAPIError.httpError(code, "")).message }
             return .failed

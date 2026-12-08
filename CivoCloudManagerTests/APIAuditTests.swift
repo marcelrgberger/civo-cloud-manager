@@ -234,3 +234,29 @@ struct EphemeralCommandTests {
         #expect(deleted.withLock { $0 } == ["/apis/batch/v1/namespaces/audit/jobs/\(name)?propagationPolicy=Background"])
     }
 }
+
+@Suite("Object store provider capabilities")
+struct ObjectStoreProviderTests {
+    @Test("Unsupported credential reassignment sends no mutation")
+    func refusesUnsupportedAssignment() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { _ in
+                calls.withLock { $0 += 1 }
+                return (200, Data(#"{"id":"store","name":"photos"}"#.utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { "LON1" })
+        do {
+            _ = try await CivoObjectStoreService(api: api).changeCredential(of: "store", to: "other", region: "LON1", apiKey: "test")
+            Issue.record("Unsupported operation returned success")
+        } catch let error as ObjectStoreCredentialChangeError { #expect(error == .providerUnsupported) }
+        #expect(calls.withLock { $0 } == 0)
+    }
+}
