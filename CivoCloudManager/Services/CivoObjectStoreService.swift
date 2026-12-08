@@ -72,11 +72,8 @@ extension CivoObjectStoreService: ObjectStoreCredentialAPI {
         try await api.getPaginatedList(path: "/objectstore/credentials", queryItems: [URLQueryItem(name: "region", value: region)], apiKey: apiKey, redactDiagnostics: true)
     }
 
-    static func credentialChangeBody(region: String, accessKeyId: String) -> [String: String] {
-        ["region": region, "access_key_id": accessKeyId]
-    }
-
     func changeCredential(of id: String, to accessKeyId: String, region: String, apiKey: String) async throws -> CivoObjectStore {
-        try await api.patch(path: "/objectstores/\(id)", body: Self.credentialChangeBody(region: region, accessKeyId: accessKeyId), queryItems: [URLQueryItem(name: "region", value: region)], apiKey: apiKey, redactDiagnostics: true)
+        // Civo accepts the update but leaves owner_info unchanged; never replace the store to work around it.
+        throw ObjectStoreCredentialChangeError.providerUnsupported
     }
 }

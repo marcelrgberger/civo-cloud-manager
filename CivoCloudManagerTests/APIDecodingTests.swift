@@ -5432,6 +5432,13 @@ extension ObjectStoreCredentialChangeTests {
 
     @Test("Definite refusals keep the old assignment; ambiguous answers reconcile once")
     func outcomes() async {
+        let unsupported = CredentialChangeEnvironment()
+        await unsupported.open()
+        unsupported.api.applyPatch = false
+        unsupported.api.patchError = ObjectStoreCredentialChangeError.providerUnsupported
+        #expect(await unsupported.switcher.confirm(credentialId: "new") == .failed)
+        #expect(!unsupported.vm.isAssignmentUnconfirmed("bucket"))
+        #expect(unsupported.switcher.message == ObjectStoreCredentialChangeError.providerUnsupported.message)
         for status in [401, 403, 404, 422, 429, 408, 500] {
             let env = CredentialChangeEnvironment()
             await env.open()

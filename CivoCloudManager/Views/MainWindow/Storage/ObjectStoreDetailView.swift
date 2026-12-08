@@ -141,11 +141,9 @@ struct ObjectStoreDetailView: View {
                     .disabled(vm.operationGate.isBusy || !vm.isCredentialAccessAllowed)
                 }
                 if !ObjectStorePauseService.isVaultName(store.name) {
-                    Button("Change Credential...") {
-                        Task { await vm.credentialSwitcher.begin(for: store) }
-                    }
-                    .disabled(vm.credentialChangeProblem(for: store) != nil)
-                    .help(vm.credentialChangeProblem(for: store)?.message ?? String(localized: "Change Credential..."))
+                    Text(ObjectStoreCredentialChangeError.providerUnsupported.message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
