@@ -544,3 +544,32 @@ struct KubernetesLifecycleContextTests {
         if mode == "loading" { #expect(vm.availableNetworks.isEmpty) }
     }
 }
+
+@Suite("Declared Kubernetes pool metadata")
+struct DeclaredPoolMetadataTests {
+    @Test("Omitted observed fields preserve declared metadata; explicit differences remain pending", arguments: ["omitted", "empty", "different-count"])
+    func preservesDeclaredMetadata(mode: String) throws {
+        let fields = mode == "empty" ? #", "labels":{}, "taints":[], "public_ip_node_pool":false"# : ""
+        let count = mode == "different-count" ? 2 : 1
+        let json = """
+        {"id":"cluster","name":"test","status":"ACTIVE",
+         "pools":[{"id":"pool","size":"small","count":1\(fields)}],
+         "required_pools":[{"id":"pool","size":"small","count":\(count),"labels":{"team":"test"},
+           "taints":[{"key":"team","value":"test","effect":"PreferNoSchedule"}],"public_ip_node_pool":true}]}
+        """
+        let cluster = try JSONDecoder().decode(CivoKubernetesCluster.self, from: Data(json.utf8))
+        let specs = try KubernetesNodePoolPlan.currentPools(of: cluster).get()
+        let spec = try #require(specs.first)
+        #expect(KubernetesNodePoolPlan.hasOutstandingChange(cluster) == (mode != "omitted"))
+        #expect(spec.count == 1)
+        #expect(spec.labels == (mode == "empty" ? [:] : ["team": "test"]))
+        #expect(spec.taints?.count == (mode == "empty" ? 0 : 1))
+        #expect(spec.publicIPNodePool == (mode != "empty"))
+        #expect(spec.body["labels"] as? [String: String] == spec.labels)
+        if mode == "omitted" {
+            let relabeled = try KubernetesNodePoolPlan.relabeling(pool: "pool", from: ["team": "test"], to: ["team": "updated"], in: cluster).get()
+            #expect(relabeled.first?.labels == ["team": "updated"])
+            #expect(relabeled.first?.taints == spec.taints)
+        }
+    }
+}
