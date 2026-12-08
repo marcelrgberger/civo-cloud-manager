@@ -415,3 +415,132 @@ struct InstanceCreationContextTests {
         if mode == "loading" { #expect(vm.availableNetworks.isEmpty) }
     }
 }
+
+@Suite("Kubernetes lifecycle context")
+@MainActor
+struct KubernetesLifecycleContextTests {
+    @Test("Stale selection cannot fetch credentials or delete; late firewall receipts clean original context",
+          arguments: ["stale-selection", "stale-detail", "late-rule", "existing-rule", "cleanup-retry", "lost-rule-receipt", "no-rule-created", "empty-rules"])
+    func lifecycle(mode: String) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let key = OSAllocatedUnfairLock(initialState: "original")
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let deletes = OSAllocatedUnfairLock(initialState: 0)
+        let ruleLabel = OSAllocatedUnfairLock(initialState: "")
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                let path = request.url!.path, method = request.httpMethod ?? "GET"
+                calls.withLock { $0.append(method + " " + path) }
+                let usesOriginalAccount = request.value(forHTTPHeaderField: "Authorization") == "bearer original"
+                #expect(usesOriginalAccount)
+                #expect(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "region" }?.value == "LON1")
+                if method == "DELETE" {
+                    let attempt = deletes.withLock { $0 += 1; return $0 }
+                    return (mode == "cleanup-retry" && attempt == 1 ? 400 : 200, Data(#"{"result":"success"}"#.utf8))
+                }
+                if path.contains("/rules") {
+                    if method == "POST" {
+                        if mode == "no-rule-created" { return (500, Data("{}".utf8)) }
+                        if mode == "lost-rule-receipt" {
+                            var data = request.httpBody
+                            if data == nil, let stream = request.httpBodyStream {
+                                stream.open(); defer { stream.close() }
+                                var bytes = [UInt8](repeating: 0, count: 4096), collected = Data()
+                                while stream.hasBytesAvailable {
+                                    let count = stream.read(&bytes, maxLength: bytes.count)
+                                    if count <= 0 { break }
+                                    collected.append(contentsOf: bytes.prefix(count))
+                                }
+                                data = collected
+                            }
+                            let body = try? JSONSerialization.jsonObject(with: data ?? Data()) as? [String: Any]
+                            let label = body?["label"] as? String ?? ""
+                            ruleLabel.withLock { $0 = label }
+                            return (200, Data("unreadable".utf8))
+                        }
+                        if mode == "late-rule" { region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" } }
+                        return (200, Data(#"{"id":"owned","protocol":"tcp","start_port":"6443","cidr":"192.0.2.1/32","direction":"ingress","action":"allow"}"#.utf8))
+                    }
+                    if mode == "lost-rule-receipt", !ruleLabel.withLock({ $0.isEmpty }) {
+                        let body = [["id": "owned", "label": ruleLabel.withLock { $0 }]]
+                        return (200, try! JSONSerialization.data(withJSONObject: body))
+                    }
+                    if mode == "empty-rules" { return (200, Data("null".utf8)) }
+                    return (200, Data((mode == "existing-rule" ? #"[{"id":"other-rule","protocol":"tcp","start_port":"6443","cidr":"192.0.2.1/32","direction":"ingress","action":"allow"}]"# : "[]").utf8))
+                }
+                if mode == "stale-detail" { region.withLock { $0 = "NYC1" } }
+                return (200, Data(#"{"id":"cluster","name":"test","status":"ACTIVE","firewall_id":"firewall"}"#.utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { key.withLock { $0 } }, settingsRegion: { region.withLock { $0 } }, diagnostic: { _ in })
+        let vm = KubernetesViewModel(api: api, detectIP: { "192.0.2.1" })
+        vm.connectsToClusterAPI = false
+        await vm.loadClusterDetail("cluster")
+        if mode == "stale-detail" { #expect(vm.selectedCluster == nil); return }
+        calls.withLock { $0 = [] }
+        if mode == "stale-selection" {
+            region.withLock { $0 = "NYC1" }; key.withLock { $0 = "other" }
+            #expect(await vm.saveKubeconfig("cluster") == nil)
+            #expect(await vm.removeCluster("cluster") == false)
+        }
+        await vm.connectToCluster("cluster")
+        await vm.disconnectFromCluster()
+        let recorded = calls.withLock { $0 }
+        if mode == "stale-selection" { #expect(recorded.isEmpty) }
+        if mode == "late-rule" || mode == "cleanup-retry" || mode == "lost-rule-receipt" || mode == "empty-rules" {
+            #expect(recorded.contains("DELETE /v2/firewalls/firewall/rules/owned"))
+        }
+        if mode == "cleanup-retry" { #expect(deletes.withLock { $0 } == 2) }
+        if mode == "no-rule-created" { #expect(vm.k8sError?.contains("temporary Kubernetes firewall rule") != true) }
+        if mode == "existing-rule" { #expect(!recorded.contains { $0.hasPrefix("DELETE") || $0.hasPrefix("POST") }) }
+        #expect(!vm.isK8sConnected)
+    }
+
+    @Test("Cluster creation requires a current offered node size and reports late receipts",
+          arguments: ["valid", "missing", "retired", "network", "region", "loading", "during-post"])
+    func creation(mode: String) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let posts = OSAllocatedUnfairLock(initialState: 0)
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { request in
+                if request.httpMethod == "POST" {
+                    posts.withLock { $0 += 1 }
+                    #expect(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "region" }?.value == "LON1")
+                    if mode == "during-post" { region.withLock { $0 = "NYC1" } }
+                    return (200, Data(#"{"id":"created","name":"test","status":"BUILDING"}"#.utf8))
+                }
+                switch request.url!.path {
+                case "/v2/networks":
+                    if mode == "loading" { region.withLock { $0 = "NYC1" } }
+                    return (200, Data(#"[{"id":"network","name":"default","default":true}]"#.utf8))
+                case "/v2/sizes": return (200, Data(#"[{"name":"g4.small","type":"Kubernetes","selectable":true},{"name":"retired","type":"Kubernetes","selectable":false}]"#.utf8))
+                case "/v2/kubernetes/clusters": return (200, Data(#"{"items":[],"pages":1,"page":1}"#.utf8))
+                default: return (200, Data("[]".utf8))
+                }
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "original" }, settingsRegion: { region.withLock { $0 } }, diagnostic: { _ in })
+        let marketplace = KubernetesMarketplaceController(api: CivoKubernetesService(api: api), apiKey: { "original" }, region: { region.withLock { $0 } })
+        let vm = KubernetesViewModel(api: api, marketplace: marketplace)
+        await vm.loadFormData()
+        if mode == "region" { region.withLock { $0 = "NYC1" } }
+        vm.isCreating = true
+        let accepted = await vm.createCluster(["name": "test", "num_target_nodes": 1, "cni_plugin": "flannel", "network_id": mode == "network" ? "gone" : "network", "target_nodes_size": mode == "missing" ? "" : mode == "retired" ? "retired" : "g4.small"])
+        #expect(accepted == (mode == "valid"))
+        #expect(posts.withLock { $0 } == (["valid", "during-post"].contains(mode) ? 1 : 0))
+        if mode == "during-post" { #expect(vm.saveError?.contains("LON1") == true); #expect(vm.isCreating) }
+        if mode == "loading" { #expect(vm.availableNetworks.isEmpty) }
+    }
+}

@@ -38,7 +38,8 @@ final class CivoFirewallService: FirewallRuleAPI, Sendable {
         if let region {
             queryItems = [URLQueryItem(name: "region", value: region)]
         }
-        return try await api.getArray(path: "/firewalls/\(firewallId)/rules", queryItems: queryItems, apiKey: apiKey)
+        let rules: [CivoRule]? = try await api.get(path: "/firewalls/\(firewallId)/rules", queryItems: queryItems, apiKey: apiKey)
+        return rules ?? []
     }
 
     /// `PUT /v2/firewalls/:firewall_id/rules/:rule_id`; https://www.civo.com/api/vpc documents the path
