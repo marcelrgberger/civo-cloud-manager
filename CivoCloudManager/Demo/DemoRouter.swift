@@ -50,6 +50,7 @@ enum DemoRouter {
         case "/kubernetes/clusters": return DemoFixtures.page(DemoFixtures.clusters)
         case "/kubernetes/versions": return DemoFixtures.kubernetesVersions
         case "/kubernetes/applications", "/dns", "/sshkeys", "/disk_images": return [Any]()
+        case "/databases/versions": return ["PostgreSQL": [["software_version": "17", "default": true], ["software_version": "18", "default": true]]]
         case "/databases": return DemoFixtures.page(DemoFixtures.databases)
         case "/volumes": return DemoFixtures.volumes
         case "/objectstores": return DemoFixtures.page(DemoFixtures.objectStores)

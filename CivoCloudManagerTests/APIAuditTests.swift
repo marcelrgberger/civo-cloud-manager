@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+import os
+@testable import CivoCloudManager
+
+private final class ResourceAuditStub: URLProtocol, @unchecked Sendable {
+    static let handler = OSAllocatedUnfairLock<(@Sendable (URLRequest) -> (Int, Data))?>(initialState: nil)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = Self.handler.withLock { $0 }!(request)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: response.0, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: response.1)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@Suite("Database creation validation", .serialized)
+@MainActor
+struct DatabaseCreationValidationTests {
+    @Test("Only catalogue versions and selectable database sizes reach POST", arguments: ["obsolete-version", "missing-size", "retired-size", "changed-region", "changed-during-post", "valid"])
+    func validatesCatalogue(selection: String) async throws {
+        let region = OSAllocatedUnfairLock(initialState: "LON1")
+        let posts = OSAllocatedUnfairLock(initialState: 0)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        ResourceAuditStub.handler.withLock { handler in
+            handler = { request in
+                if request.httpMethod == "POST" {
+                    posts.withLock { $0 += 1 }
+                    if selection == "changed-during-post" { region.withLock { $0 = "NYC1" } }
+                    return (200, Data(#"{"id":"db","name":"test","status":"creating"}"#.utf8))
+                }
+                switch request.url!.path {
+                case "/v2/databases/versions": return (200, Data(#"{"PostgreSQL":[{"software_version":"17","default":true},{"software_version":"18","default":true}]}"#.utf8))
+                case "/v2/sizes": return (200, Data(#"[{"name":"g3.db.small","type":"Database","selectable":true},{"name":"retired","type":"Database","selectable":false}]"#.utf8))
+                case "/v2/databases": return (200, Data(#"{"page":1,"pages":1,"items":[]}"#.utf8))
+                default: return (200, Data("[]".utf8))
+                }
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "test" }, settingsRegion: { region.withLock { $0 } })
+        let vm = DatabaseViewModel(api: api)
+        vm.isCreating = true
+        await vm.loadFormData()
+        if selection == "changed-region" { region.withLock { $0 = "NYC1" } }
+        let version = selection == "obsolete-version" ? "16" : "17"
+        let size = selection == "missing-size" ? "" : selection == "retired-size" ? "retired" : "g3.db.small"
+        let result = await vm.createDatabase(["name": "test", "software": "postgresql", "software_version": version, "size": size, "nodes": 1])
+        let accepted = selection == "valid" || selection == "changed-during-post"
+        #expect(result == accepted)
+        #expect(posts.withLock { $0 } == (accepted ? 1 : 0))
+        if selection == "changed-during-post" {
+            #expect(vm.isCreating)
+            #expect(!vm.showSuccess)
+            #expect(vm.creationNotice?.contains("LON1") == true)
+        }
+    }
+}
