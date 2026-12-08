@@ -59,6 +59,12 @@ struct DatabaseListView: View {
         .animation(.easeOut, value: vm.databases.map(\.id))
         .safeAreaInset(edge: .top) {
             VStack(spacing: 0) {
+                if let notice = vm.creationNotice {
+                    HStack {
+                        Text(notice).font(.caption)
+                        Button("Dismiss") { vm.creationNotice = nil }
+                    }.padding(8)
+                }
                 if let error = vm.error { ErrorBanner(message: error) }
                 if vm.databaseCompleteness.mayBeMissingItems { IncompleteListBanner() }
             }

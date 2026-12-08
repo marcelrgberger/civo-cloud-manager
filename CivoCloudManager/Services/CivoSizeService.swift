@@ -1,7 +1,9 @@
 import Foundation
 
 final class CivoSizeService: Sendable {
-    private let api = CivoAPIClient.shared
+    private let api: CivoAPIClient
+
+    init(api: CivoAPIClient = .shared) { self.api = api }
 
     /// Sizes offered in `region`, or in the Settings region when nil. Civo lists different sizes per region.
     func listSizes(region: String? = nil) async throws -> [CivoSize] {

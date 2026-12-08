@@ -111,7 +111,8 @@ enum DemoFixtures {
                 "name": spec.name, "nice_name": spec.label, "type": "Instance", "selectable": true,
                 "description": spec.label, "cpu_cores": spec.cpu, "ram_mb": spec.ramMB, "disk_gb": spec.diskGB,
             ]
-        }
+        } + [["name": "g3.db.small", "nice_name": "Small", "type": "Database", "selectable": true,
+              "cpu_cores": 2, "ram_mb": 4096, "disk_gb": 40]]
     }
 
     // MARK: - Networking
