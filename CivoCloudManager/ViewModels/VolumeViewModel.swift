@@ -8,13 +8,19 @@ final class VolumeViewModel {
     var isLoading = false
     var error: String?
 
-    var selectedVolume: CivoVolume?
-    var selectedObjectStore: CivoObjectStore?
+    var selectedVolume: CivoVolume? { didSet { if oldValue?.id != selectedVolume?.id { resetFormError() } } }
+    var selectedObjectStore: CivoObjectStore? { didSet { if oldValue?.id != selectedObjectStore?.id { resetFormError() } } }
     var browsingObjectStore: CivoObjectStore?
-    var isCreatingVolume = false
-    var isCreatingObjectStore = false
+    var isCreatingVolume = false { didSet { if oldValue != isCreatingVolume { resetFormError() } } }
+    var isCreatingObjectStore = false { didSet { if oldValue != isCreatingObjectStore { resetFormError() } } }
     var isSaving = false
     var saveError: String?
+    private var formGeneration = 0
+
+    private func resetFormError() {
+        formGeneration += 1
+        saveError = nil
+    }
     var showSuccess = false
 
     var instances: [CivoInstance] = []
@@ -22,7 +28,7 @@ final class VolumeViewModel {
     var availableNetworks: [CivoNetwork] = []
     var credentials: [CivoObjectStoreCredential] = []
     private(set) var credentialCompleteness = ListCompleteness()
-    var isCreatingCredential = false
+    var isCreatingCredential = false { didSet { if oldValue != isCreatingCredential { resetFormError() } } }
 
     // Pause/Resume
     var pausedStores: [PausedObjectStore] = []
@@ -37,7 +43,10 @@ final class VolumeViewModel {
     private let instanceService = CivoInstanceService()
     private let objectStoreService = CivoObjectStoreService()
     private let networkService = CivoNetworkService()
-    private let pauseService: any ObjectStorePauseAPI
+    private let injectedPauseService: (any ObjectStorePauseAPI)?
+    private var pauseService: any ObjectStorePauseAPI {
+        injectedPauseService ?? ObjectStorePauseService(storeService: CivoObjectStoreService(api: CivoAPIClient.shared.scoped(apiKey: apiKey(), region: settingsRegion())))
+    }
 
     let operationGate = StorageOperationGate()
     private(set) var loadContext: StorageLoadContext?
@@ -64,7 +73,7 @@ final class VolumeViewModel {
 
     init(
         credentialAPI: any ObjectStoreCredentialAPI = CivoObjectStoreService(),
-        pauseService: any ObjectStorePauseAPI = ObjectStorePauseService(),
+        pauseService: (any ObjectStorePauseAPI)? = nil,
         settingsRegion: @escaping () -> String = { CivoConfig.shared.region },
         apiKey: @escaping () -> String = { CivoConfig.shared.apiKey },
         isAccessAllowed: @escaping () -> Bool = { StoreManager.shared.isFullAccessUnlocked },
@@ -74,7 +83,7 @@ final class VolumeViewModel {
         }
     ) {
         self.credentialAPI = credentialAPI
-        self.pauseService = pauseService
+        self.injectedPauseService = pauseService
         self.settingsRegion = settingsRegion
         self.apiKey = apiKey
         self.isAccessAllowed = isAccessAllowed
@@ -94,6 +103,14 @@ final class VolumeViewModel {
     var isCredentialAccessAllowed: Bool { isAccessAllowed() }
 
     private func settingsChanged() {
+        resetFormError()
+        isCreatingVolume = false
+        isCreatingObjectStore = false
+        isCreatingCredential = false
+        cancelPauseResume()
+        pausedStores = []
+        vaultEnabled = false
+        pauseError = nil
         invalidateStorageReads()
         refreshGeneration += 1
         isLoading = false
@@ -222,15 +239,22 @@ final class VolumeViewModel {
     }
 
     func loadFormData() async {
+        let generation = formGeneration
+        let context = currentStorageContext
         do {
-            availableNetworks = try await networkService.listNetworks()
+            let networks = try await networkService.listNetworks()
+            guard generation == formGeneration, context == currentStorageContext else { return }
+            availableNetworks = networks
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return }
             saveError = CivoAPIError.userMessage(error)
             Log.error("Failed to load form data: \(error.localizedDescription)")
         }
     }
 
     func createVolume(_ body: sending [String: Any]) async -> Bool {
+        let generation = formGeneration
+        let context = currentStorageContext
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -239,17 +263,21 @@ final class VolumeViewModel {
 
         do {
             _ = try await volumeService.createVolume(body)
+            guard generation == formGeneration, context == currentStorageContext else { return true }
             isCreatingVolume = false
             showSuccess = true
             await refresh(holding: token)
             return true
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
     }
 
     func createObjectStore(name: String, maxSizeGB: Int, accessKeyId: String?) async -> Bool {
+        let generation = formGeneration
+        let context = currentStorageContext
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -258,11 +286,13 @@ final class VolumeViewModel {
 
         do {
             _ = try await objectStoreService.createObjectStore(name: name, maxSizeGB: maxSizeGB, accessKeyId: accessKeyId)
+            guard generation == formGeneration, context == currentStorageContext else { return true }
             isCreatingObjectStore = false
             showSuccess = true
             await refresh(holding: token)
             return true
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
@@ -302,6 +332,8 @@ final class VolumeViewModel {
     }
 
     func resizeVolume(_ id: String, newSizeGb: Int) async -> Bool {
+        let generation = formGeneration
+        let context = currentStorageContext
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -310,16 +342,20 @@ final class VolumeViewModel {
 
         do {
             try await volumeService.resizeVolume(id, sizeGb: newSizeGb)
+            guard generation == formGeneration, context == currentStorageContext else { return true }
             showSuccess = true
             await refresh(holding: token)
             return true
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
     }
 
     func updateObjectStoreSize(_ id: String, newSize: Int) async -> Bool {
+        let generation = formGeneration
+        let context = currentStorageContext
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -328,10 +364,12 @@ final class VolumeViewModel {
 
         do {
             _ = try await objectStoreService.updateObjectStore(id, body: ["max_size_gb": newSize])
+            guard generation == formGeneration, context == currentStorageContext else { return true }
             showSuccess = true
             await refresh(holding: token)
             return true
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
@@ -379,6 +417,8 @@ final class VolumeViewModel {
     }
 
     func createCredential(_ name: String) async -> Bool {
+        let generation = formGeneration
+        let context = currentStorageContext
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
         isSaving = true
@@ -387,11 +427,13 @@ final class VolumeViewModel {
 
         do {
             _ = try await objectStoreService.createCredential(["name": name])
+            guard generation == formGeneration, context == currentStorageContext else { return true }
             isCreatingCredential = false
             showSuccess = true
             await refresh(holding: token)
             return true
         } catch {
+            guard generation == formGeneration, context == currentStorageContext else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
@@ -418,16 +460,20 @@ final class VolumeViewModel {
     func setupVault() async -> Bool {
         guard let token = operationGate.begin(.save) else { return false }
         defer { operationGate.end(token) }
+        let context = currentStorageContext
+        let pauseService = self.pauseService
         isSaving = true
         pauseError = nil
         defer { isSaving = false }
 
         do {
             let _ = try await pauseService.setupVault()
+            guard context == currentStorageContext else { return false }
             vaultEnabled = true
             await refresh(holding: token)
             return true
         } catch {
+            guard context == currentStorageContext else { return false }
             pauseError = CivoAPIError.userMessage(error)
             return false
         }
@@ -440,18 +486,21 @@ final class VolumeViewModel {
             return
         }
         guard !isAssignmentUnconfirmed(store.id), let token = operationGate.begin(.pauseResume) else { return }
+        let context = currentStorageContext
         isPausing = true
         pauseError = nil
         pauseProgress = nil
 
-        pausingTask = Task { [self] in
+        pausingTask = Task { [self, pauseService = self.pauseService] in
             defer { operationGate.end(token); isPausing = false; pausingTask = nil }
             do {
                 try await pauseService.pauseStore(store, credential: credential) { progress in
                     Task { @MainActor [weak self] in
-                        self?.pauseProgress = progress
+                        guard let self, self.currentStorageContext == context else { return }
+                        self.pauseProgress = progress
                     }
                 }
+                guard context == currentStorageContext else { throw CancellationError() }
                 isPausing = false
                 showSuccess = true
                 await refresh(holding: token)
@@ -460,18 +509,27 @@ final class VolumeViewModel {
                 pauseProgress = nil
             } catch {
                 isPausing = false
+                guard context == currentStorageContext else { return }
                 pauseError = CivoAPIError.userMessage(error)
             }
         }
     }
 
+    private func canUsePausedStore(_ paused: PausedObjectStore) -> Bool {
+        loadContext == currentStorageContext && paused.region == currentStorageContext.region
+            && pausedStores.contains { $0.id == paused.id }
+    }
+
     func resumeObjectStore(_ paused: PausedObjectStore) {
+        guard canUsePausedStore(paused) else { return }
         guard !isPausing && !isResuming else { return }
         guard let token = operationGate.begin(.pauseResume) else { return }
         startResume(paused, token: token)
     }
 
-    private func startResume(_ paused: PausedObjectStore, token: StorageOperationGate.Token) {
+    private func startResume(_ paused: PausedObjectStore, token: StorageOperationGate.Token, service: (any ObjectStorePauseAPI)? = nil) {
+        let pauseService = service ?? self.pauseService
+        let context = currentStorageContext
         isResuming = true
         pauseError = nil
         pauseProgress = nil
@@ -481,9 +539,11 @@ final class VolumeViewModel {
             do {
                 try await pauseService.resumeStore(paused) { progress in
                     Task { @MainActor [weak self] in
-                        self?.pauseProgress = progress
+                        guard let self, self.currentStorageContext == context else { return }
+                        self.pauseProgress = progress
                     }
                 }
+                guard context == currentStorageContext else { throw CancellationError() }
                 isResuming = false
                 showSuccess = true
                 await refresh(holding: token)
@@ -492,6 +552,7 @@ final class VolumeViewModel {
                 pauseProgress = nil
             } catch {
                 isResuming = false
+                guard context == currentStorageContext else { return }
                 pauseError = CivoAPIError.userMessage(error)
             }
         }
@@ -503,11 +564,12 @@ final class VolumeViewModel {
     }
 
     func assignCredentialAndResume(_ paused: PausedObjectStore, credentialId: String, accessKeyId: String?) async {
+        guard canUsePausedStore(paused) else { return }
         guard let token = operationGate.begin(.pauseResume) else { return }
-        await prepareCredentialAndResume(paused, credentialId: credentialId, accessKeyId: accessKeyId, token: token)
+        await prepareCredentialAndResume(paused, credentialId: credentialId, accessKeyId: accessKeyId, token: token, service: pauseService, context: currentStorageContext)
     }
 
-    private func prepareCredentialAndResume(_ paused: PausedObjectStore, credentialId: String, accessKeyId: String?, token: StorageOperationGate.Token) async {
+    private func prepareCredentialAndResume(_ paused: PausedObjectStore, credentialId: String, accessKeyId: String?, token: StorageOperationGate.Token, service pauseService: any ObjectStorePauseAPI, context: StorageLoadContext) async {
         do {
             try await pauseService.updatePausedStoreCredential(
                 storeName: paused.originalName,
@@ -522,32 +584,45 @@ final class VolumeViewModel {
                 fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix
             )
             try Task.checkCancellation()
-            startResume(updated, token: token)
+            guard context == currentStorageContext else { throw CancellationError() }
+            startResume(updated, token: token, service: pauseService)
         } catch {
             operationGate.end(token)
+            guard context == currentStorageContext else { return }
             pauseError = CivoAPIError.userMessage(error)
         }
     }
 
     func discardPausedStore(_ paused: PausedObjectStore) async {
+        guard canUsePausedStore(paused) else { return }
         guard let token = operationGate.begin(.save) else { return }
         defer { operationGate.end(token) }
+        let context = currentStorageContext
+        let pauseService = self.pauseService
         do {
             try await pauseService.discardPausedStore(paused)
+            guard context == currentStorageContext else { return }
             showSuccess = true
             await refresh(holding: token)
         } catch {
+            guard context == currentStorageContext else { return }
             pauseError = CivoAPIError.userMessage(error)
         }
     }
 
     func createCredentialAndResume(_ paused: PausedObjectStore) async {
+        guard canUsePausedStore(paused) else { return }
         guard let token = operationGate.begin(.pauseResume) else { return }
+        let context = currentStorageContext
+        let pauseService = self.pauseService
+        let credentialService = CivoObjectStoreService(api: CivoAPIClient.shared.scoped(apiKey: apiKey(), region: settingsRegion()))
         do {
-            let newCred = try await CivoObjectStoreService().createCredential(["name": paused.originalName])
-            await prepareCredentialAndResume(paused, credentialId: newCred.id, accessKeyId: newCred.accessKeyId, token: token)
+            let newCred = try await credentialService.createCredential(["name": paused.originalName])
+            guard context == currentStorageContext else { throw CancellationError() }
+            await prepareCredentialAndResume(paused, credentialId: newCred.id, accessKeyId: newCred.accessKeyId, token: token, service: pauseService, context: context)
         } catch {
             operationGate.end(token)
+            guard context == currentStorageContext else { return }
             pauseError = CivoAPIError.userMessage(error)
         }
     }

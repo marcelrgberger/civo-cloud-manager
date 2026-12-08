@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		92C899A30B9E4C19B519CCBC /* StorageAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */; };
 		00304EDB3598C20A720568FA /* DemoModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8BAA2709F55A015660E669 /* DemoModeTests.swift */; };
 		0048C6314F5EE8F79C349F21 /* KubeconfigParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22ABFE0D58271BEF1C782B6 /* KubeconfigParser.swift */; };
 		031CB4D60A65F48F84CEC130 /* CivoLoadBalancer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A318C70F53BD9648346CAFE /* CivoLoadBalancer.swift */; };
@@ -235,6 +236,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageAuditTests.swift; sourceTree = "<group>"; };
 		00892F556E339C6DA8722EB4 /* CivoSSHKeyService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CivoSSHKeyService.swift; sourceTree = "<group>"; };
 		00CD9DB9A03A109233D41DBD /* fr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		00FD6345595792E7471E6024 /* FirewallRuleEdit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FirewallRuleEdit.swift; sourceTree = "<group>"; };
@@ -859,6 +861,7 @@
 			isa = PBXGroup;
 			children = (
 				385A5AEFCBB0529144D112AA /* APIDecodingTests.swift */,
+				287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */,
 				1C8BAA2709F55A015660E669 /* DemoModeTests.swift */,
 			);
 			path = CivoCloudManagerTests;
@@ -1323,6 +1326,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2DB7B02BBEF1CB62D744F3A4 /* APIDecodingTests.swift in Sources */,
+				92C899A30B9E4C19B519CCBC /* StorageAuditTests.swift in Sources */,
 				00304EDB3598C20A720568FA /* DemoModeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

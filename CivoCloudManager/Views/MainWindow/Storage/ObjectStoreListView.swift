@@ -240,6 +240,13 @@ struct ObjectStoreListView: View {
                 if let pauseError = vm.pauseError { ErrorBanner(message: pauseError) }
                 if vm.objectStoreCompleteness.mayBeMissingItems || vm.credentialCompleteness.mayBeMissingItems { IncompleteListBanner() }
 
+                if vm.vaultEnabled {
+                    Text("Before pausing, stop all applications writing to the store. Backup verification and deletion cannot lock out external writes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                }
+
                 // Enable vault banner
                 if !vm.vaultEnabled && !vm.isLoading && !vm.visibleObjectStores.isEmpty {
                     HStack(spacing: 8) {

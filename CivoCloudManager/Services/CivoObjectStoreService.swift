@@ -5,6 +5,10 @@ final class CivoObjectStoreService: Sendable {
 
     init(api: CivoAPIClient = .shared) { self.api = api }
 
+    var region: String { api.region }
+    var account: CivoAccount { api.account }
+    func scoped() -> CivoObjectStoreService { CivoObjectStoreService(api: api.scoped()) }
+
     // MARK: - Object Stores
 
     func listObjectStores() async throws -> PaginatedList<CivoObjectStore> {

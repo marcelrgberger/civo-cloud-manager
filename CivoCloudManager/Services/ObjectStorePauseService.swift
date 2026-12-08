@@ -46,7 +46,16 @@ final class ObjectStorePauseService: Sendable {
     private static let defaultVaultSize = 500
     private static let maxConcurrentTransfers = 4
 
-    private let storeService = CivoObjectStoreService()
+    private let storeService: CivoObjectStoreService
+    private let session: URLSession
+    private let manifestDirectory: URL
+    private var region: String { storeService.region }
+
+    init(storeService: CivoObjectStoreService = CivoObjectStoreService(), session: URLSession = DemoNetwork.sharedSession, manifestDirectory: URL = AppEnvironment.supportDirectory.appending(path: "CivoCloudManager/PausedStores", directoryHint: .isDirectory)) {
+        self.storeService = storeService.scoped()
+        self.session = session
+        self.manifestDirectory = manifestDirectory
+    }
 
     // MARK: - Vault Setup
 
@@ -113,6 +122,7 @@ final class ObjectStorePauseService: Sendable {
         credential: CivoObjectStoreCredential,
         progress: @Sendable @escaping (PauseProgress) -> Void
     ) async throws {
+        guard store.name != Self.vaultName else { throw PauseError.protectedVault }
         // 1. Setup vault
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Setting up vault...", bytesCopied: 0, bytesTotal: 0))
         let (vault, vaultCred) = try await setupVault()
@@ -130,9 +140,15 @@ final class ObjectStorePauseService: Sendable {
             throw PauseError.missingVaultCredentials
         }
 
-        let region = CivoConfig.shared.region
-        let sourceClient = S3Client(endpoint: sourceEndpoint, accessKey: sourceAccessKey, secretKey: sourceSecretKey, region: region)
-        let vaultClient = S3Client(endpoint: vaultEndpoint, accessKey: vaultAccessKey, secretKey: vaultSecretKey, region: region)
+        let sourceClient = S3Client(endpoint: sourceEndpoint, accessKey: sourceAccessKey, secretKey: sourceSecretKey, region: region, session: session)
+        let vaultClient = S3Client(endpoint: vaultEndpoint, accessKey: vaultAccessKey, secretKey: vaultSecretKey, region: region, session: session)
+
+        let vaultPrefix = "\(Self.pausedPrefix)\(store.name)/"
+        let manifest = try await loadManifest(vaultClient: vaultClient, vaultBucket: vault.name)
+        guard !manifest.stores.contains(where: { $0.vaultPrefix == vaultPrefix }),
+              try await vaultClient.listAllObjects(bucket: vault.name, prefix: vaultPrefix).isEmpty else {
+            throw PauseError.backupAlreadyExists(store.name)
+        }
 
         // 3. List all files in source store
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Listing files...", bytesCopied: 0, bytesTotal: 0))
@@ -141,27 +157,26 @@ final class ObjectStorePauseService: Sendable {
         let totalBytes = Int64(allObjects.reduce(0) { $0 + $1.size })
 
         if totalFiles == 0 {
-            // Empty store — save local fallback BEFORE delete for recovery
+            // Persist recovery metadata before deleting even an empty store.
             let entry = PausedObjectStore(
                 id: UUID().uuidString,
                 originalName: store.name,
                 originalMaxSize: store.maxSize ?? Self.defaultVaultSize,
                 credentialId: credential.id,
                 accessKeyId: credential.accessKeyId,
-                region: CivoConfig.shared.region,
+                region: region,
                 endpoint: sourceEndpoint,
                 pausedAt: Date(),
                 fileCount: 0,
                 totalSizeBytes: 0,
                 vaultPrefix: "\(Self.pausedPrefix)\(store.name)/"
             )
-            var localManifest = loadLocalManifest()
-            localManifest.stores.append(entry)
-            saveLocalManifest(localManifest)
+            try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
+            try await verifySourceUnchanged(client: sourceClient, bucket: store.name, snapshot: allObjects)
+            try Task.checkCancellation()
 
             progress(PauseProgress(phase: .deleting, currentFile: 0, totalFiles: 0, currentFileName: store.name, bytesCopied: 0, bytesTotal: 0))
             try await storeService.removeObjectStore(store.id)
-            try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
             progress(PauseProgress(phase: .completed, currentFile: 0, totalFiles: 0, currentFileName: "", bytesCopied: 0, bytesTotal: 0))
             return
         }
@@ -171,7 +186,6 @@ final class ObjectStorePauseService: Sendable {
         try await ensureVaultCapacity(vault: vault, additionalGB: requiredGB, vaultClient: vaultClient)
 
         // 5. Copy files to vault (parallel, max 4 concurrent)
-        let vaultPrefix = "\(Self.pausedPrefix)\(store.name)/"
         let pauseCounter = TransferCounter()
         let pauseCopyStart = Date()
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -184,9 +198,8 @@ final class ObjectStorePauseService: Sendable {
                 group.addTask {
                     try Task.checkCancellation()
                     let destKey = "\(vaultPrefix)\(object.key)"
-                    let data = try await sourceClient.downloadObject(bucket: store.name, key: object.key)
-                    try await vaultClient.uploadObject(bucket: vault.name, key: destKey, data: data)
-                    let (files, bytes) = await pauseCounter.add(bytes: Int64(data.count))
+                    let copiedBytes = try await sourceClient.copyObject(bucket: store.name, key: object.key, to: vaultClient, destinationBucket: vault.name, destinationKey: destKey)
+                    let (files, bytes) = await pauseCounter.add(bytes: Int64(copiedBytes))
                     progress(PauseProgress(phase: .copying, currentFile: files, totalFiles: totalFiles, currentFileName: object.key, bytesCopied: bytes, bytesTotal: totalBytes, copyStartTime: pauseCopyStart))
                 }
                 inflight += 1
@@ -198,33 +211,29 @@ final class ObjectStorePauseService: Sendable {
         // 6. Verify — compare keys and sizes, not just count
         progress(PauseProgress(phase: .verifying, currentFile: totalFiles, totalFiles: totalFiles, currentFileName: "Verifying copy...", bytesCopied: bytesCopied, bytesTotal: totalBytes))
         let vaultObjects = try await vaultClient.listAllObjects(bucket: vault.name, prefix: vaultPrefix)
-        try verifyObjects(source: allObjects, copied: vaultObjects, prefix: vaultPrefix)
+        try verifyObjects(source: allObjects, copied: vaultObjects, sourcePrefix: "", copiedPrefix: vaultPrefix)
 
-        // 7. Build metadata entry and save local fallback BEFORE deleting
-        // This ensures recovery is possible even if remote manifest save fails after delete
+        // Recovery metadata must be durable before the original store is removed.
         let entry = PausedObjectStore(
             id: UUID().uuidString,
             originalName: store.name,
             originalMaxSize: store.maxSize ?? Self.defaultVaultSize,
             credentialId: store.credentialId,
             accessKeyId: store.accessKeyId,
-            region: CivoConfig.shared.region,
+            region: region,
             endpoint: sourceEndpoint,
             pausedAt: Date(),
             fileCount: totalFiles,
             totalSizeBytes: totalBytes,
             vaultPrefix: vaultPrefix
         )
-        var localManifest = loadLocalManifest()
-        localManifest.stores.append(entry)
-        saveLocalManifest(localManifest)
+        try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
+        try await verifySourceUnchanged(client: sourceClient, bucket: store.name, snapshot: allObjects)
+        try Task.checkCancellation()
 
         // 8. Delete original store
         progress(PauseProgress(phase: .deleting, currentFile: totalFiles, totalFiles: totalFiles, currentFileName: store.name, bytesCopied: bytesCopied, bytesTotal: totalBytes))
         try await storeService.removeObjectStore(store.id)
-
-        // 9. Save remote manifest (local fallback already persisted above)
-        try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
 
         progress(PauseProgress(phase: .completed, currentFile: totalFiles, totalFiles: totalFiles, currentFileName: "", bytesCopied: bytesCopied, bytesTotal: totalBytes))
         Log.info("Paused object store '\(store.name)': \(totalFiles) files, \(entry.totalSizeDisplay)")
@@ -236,6 +245,8 @@ final class ObjectStorePauseService: Sendable {
         _ paused: PausedObjectStore,
         progress: @Sendable @escaping (PauseProgress) -> Void
     ) async throws {
+        guard paused.region == region else { throw CivoAPIError.noRegion }
+        try Task.checkCancellation()
         // 1. Get vault — resolve credential via store's credential_id
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Connecting to vault...", bytesCopied: 0, bytesTotal: 0))
         guard let vault = try await findVault(), let credId = vault.credentialId else {
@@ -249,14 +260,12 @@ final class ObjectStorePauseService: Sendable {
             throw PauseError.missingVaultCredentials
         }
 
-        let vaultClient = S3Client(endpoint: vaultEndpoint, accessKey: vaultAccessKey, secretKey: vaultSecretKey, region: paused.region)
+        let vaultClient = S3Client(endpoint: vaultEndpoint, accessKey: vaultAccessKey, secretKey: vaultSecretKey, region: region, session: session)
 
         // 2. List files in vault and validate BEFORE creating a new store
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Validating vault data...", bytesCopied: 0, bytesTotal: 0))
-        let restoredFlag = "\(paused.vaultPrefix).restored"
-        let allVaultObjects = try await vaultClient.listAllObjects(bucket: vault.name, prefix: paused.vaultPrefix)
-        // Filter out operational markers (.restored flag) — only data files
-        let vaultObjects = allVaultObjects.filter { $0.key != restoredFlag }
+        let restoredFlag = "restored/\(paused.id)"
+        let vaultObjects = try await vaultClient.listAllObjects(bucket: vault.name, prefix: paused.vaultPrefix)
         let totalFiles = vaultObjects.count
         let totalBytes = Int64(vaultObjects.reduce(0) { $0 + $1.size })
 
@@ -268,35 +277,14 @@ final class ObjectStorePauseService: Sendable {
             throw PauseError.vaultDataIncomplete(paused.originalName, expected: paused.fileCount, actual: totalFiles)
         }
 
-        // 3. Recreate original store (or use existing if already created from a prior attempt)
+        // 3. Recreate the original store only when its name is unoccupied.
         progress(PauseProgress(phase: .preparing, currentFile: 0, totalFiles: 0, currentFileName: "Creating \(paused.originalName)...", bytesCopied: 0, bytesTotal: 0))
         let existingStores = try await storeService.listObjectStores().completeItems()
-        let readyStore: CivoObjectStore
-        if let existing = existingStores.first(where: { $0.name == paused.originalName }) {
-            let credentialMismatch = existing.credentialId != paused.credentialId && paused.credentialId != nil
-            if credentialMismatch {
-                // Store exists with wrong credential — auto-replace if empty, error if has data
-                Log.warning("Store '\(paused.originalName)' exists with credential \(existing.credentialId ?? "nil"), expected \(paused.credentialId ?? "nil")")
-                let existingCred = try? await storeService.showCredential(existing.credentialId ?? "")
-                let existingEndpoint = existing.objectstoreEndpoint ?? ""
-                if let ak = existingCred?.accessKeyId, let sk = existingCred?.secretAccessKeyId, !existingEndpoint.isEmpty {
-                    let checkClient = S3Client(endpoint: existingEndpoint, accessKey: ak, secretKey: sk, region: CivoConfig.shared.region)
-                    let existingObjects = try await checkClient.listAllObjects(bucket: existing.name, prefix: "")
-                    if !existingObjects.isEmpty {
-                        throw PauseError.storeExistsWithDifferentCredential(paused.originalName)
-                    }
-                }
-                // Store is empty — safe to delete and recreate with correct credential
-                try await storeService.removeObjectStore(existing.id)
-                Log.info("Deleted empty store '\(paused.originalName)' with wrong credential, recreating")
-                readyStore = try await createStoreWithCredential(paused)
-            } else {
-                readyStore = existing
-                Log.info("Store '\(paused.originalName)' already exists, using existing")
-            }
-        } else {
-            readyStore = try await createStoreWithCredential(paused)
+        guard !existingStores.contains(where: { $0.name == paused.originalName }) else {
+            // Ownership may be unknown after orphan recovery; never overwrite a separately active store.
+            throw PauseError.storeAlreadyExists(paused.originalName)
         }
+        let readyStore = try await createStoreWithCredential(paused)
 
         // 4. Get the credential for the new store to build S3 client
         guard let destEndpoint = readyStore.objectstoreEndpoint else {
@@ -321,7 +309,7 @@ final class ObjectStorePauseService: Sendable {
             throw PauseError.missingCredentials
         }
 
-        let destClient = S3Client(endpoint: destEndpoint, accessKey: destAccessKey, secretKey: destSecretKey, region: paused.region)
+        let destClient = S3Client(endpoint: destEndpoint, accessKey: destAccessKey, secretKey: destSecretKey, region: region, session: session)
 
         // 5. Copy files back (parallel, max 4 concurrent)
         let resumeCounter = TransferCounter()
@@ -338,9 +326,8 @@ final class ObjectStorePauseService: Sendable {
                 }
                 group.addTask {
                     try Task.checkCancellation()
-                    let data = try await vaultClient.downloadObject(bucket: vault.name, key: object.key)
-                    try await destClient.uploadObject(bucket: paused.originalName, key: originalKey, data: data)
-                    let (files, bytes) = await resumeCounter.add(bytes: Int64(data.count))
+                    let copiedBytes = try await vaultClient.copyObject(bucket: vault.name, key: object.key, to: destClient, destinationBucket: paused.originalName, destinationKey: originalKey)
+                    let (files, bytes) = await resumeCounter.add(bytes: Int64(copiedBytes))
                     progress(PauseProgress(phase: .copying, currentFile: files, totalFiles: totalFiles, currentFileName: originalKey, bytesCopied: bytes, bytesTotal: totalBytes, copyStartTime: resumeCopyStart))
                 }
                 inflight += 1
@@ -353,7 +340,7 @@ final class ObjectStorePauseService: Sendable {
         progress(PauseProgress(phase: .verifying, currentFile: totalFiles, totalFiles: totalFiles, currentFileName: "Verifying restore...", bytesCopied: bytesCopied, bytesTotal: totalBytes))
         if totalFiles > 0 {
             let restoredObjects = try await destClient.listAllObjects(bucket: paused.originalName, prefix: "")
-            try verifyObjects(source: vaultObjects, copied: restoredObjects, prefix: paused.vaultPrefix)
+            try verifyObjects(source: vaultObjects, copied: restoredObjects, sourcePrefix: paused.vaultPrefix, copiedPrefix: "")
         }
 
         // 7. Mark as fully restored in vault (safety flag for auto-recovery)
@@ -454,7 +441,7 @@ final class ObjectStorePauseService: Sendable {
               let secretKey = cred.secretAccessKeyId else {
             return loadLocalManifest().stores
         }
-        let client = S3Client(endpoint: endpoint, accessKey: accessKey, secretKey: secretKey, region: CivoConfig.shared.region)
+        let client = S3Client(endpoint: endpoint, accessKey: accessKey, secretKey: secretKey, region: region, session: session)
         var manifest = try await loadManifest(vaultClient: client, vaultBucket: vault.name)
 
         // Clean up manifest entries for fully restored stores (check .restored flag)
@@ -463,25 +450,18 @@ final class ObjectStorePauseService: Sendable {
         var idsToRemove: Set<String> = []
         let candidateStores = manifest.stores.filter { activeStoreNames.contains($0.originalName) }
         for stale in candidateStores {
-            let restoredFlag = "\(stale.vaultPrefix).restored"
+            let restoredFlag = "restored/\(stale.id)"
             let isFullyRestored = (try? await client.headObject(bucket: vault.name, key: restoredFlag)) != nil
 
             if isFullyRestored {
                 // .restored flag present — clean up vault folder and remove manifest entry
-                var keysToClean: [String]
                 do {
-                    keysToClean = try await client.listAllObjects(bucket: vault.name, prefix: stale.vaultPrefix).map(\.key)
-                } catch {
-                    Log.warning("Vault listing failed for '\(stale.originalName)': \(error.localizedDescription)")
-                    keysToClean = []
-                }
-                if !keysToClean.contains(restoredFlag) {
-                    keysToClean.append(restoredFlag)
-                }
-                do {
+                    let keysToClean = try await client.listAllObjects(bucket: vault.name, prefix: stale.vaultPrefix).map(\.key)
                     try await client.deleteObjects(bucket: vault.name, keys: keysToClean)
+                    try await client.deleteObject(bucket: vault.name, key: restoredFlag)
                 } catch {
                     Log.warning("Vault cleanup failed for '\(stale.originalName)': \(error.localizedDescription)")
+                    continue
                 }
                 idsToRemove.insert(stale.id)
                 repaired = true
@@ -509,16 +489,8 @@ final class ObjectStorePauseService: Sendable {
         let trackedPrefixes = Set(manifest.stores.map(\.vaultPrefix))
         for prefix in vaultContents.commonPrefixes {
             guard prefix != Self.pausedPrefix, !trackedPrefixes.contains(prefix) else { continue }
-            // Orphaned folder — check if the original store still exists (cancelled pause)
-            let storeName = String(prefix.dropFirst(Self.pausedPrefix.count).dropLast()) // remove trailing /
-            if activeStoreNames.contains(storeName) {
-                // Store still active — this is leftover from a cancelled pause, clean up
-                let leftoverKeys = try await client.listAllObjects(bucket: vault.name, prefix: prefix)
-                try await client.deleteObjects(bucket: vault.name, keys: leftoverKeys.map(\.key))
-                repaired = true
-                Log.warning("Cleaned up leftover vault data for active store: \(storeName)")
-                continue
-            }
+            // A same-name active store does not prove that these backup objects were restored.
+            let storeName = String(prefix.dropFirst(Self.pausedPrefix.count).dropLast())
             let objects = try await client.listAllObjects(bucket: vault.name, prefix: prefix)
             let totalBytes = Int64(objects.reduce(0) { $0 + $1.size })
             let entry = PausedObjectStore(
@@ -527,7 +499,7 @@ final class ObjectStorePauseService: Sendable {
                 originalMaxSize: Self.defaultVaultSize,
                 credentialId: nil,
                 accessKeyId: nil,
-                region: CivoConfig.shared.region,
+                region: region,
                 endpoint: endpoint,
                 pausedAt: Date(),
                 fileCount: objects.count,
@@ -553,6 +525,7 @@ final class ObjectStorePauseService: Sendable {
 
     private func savePausedMetadata(vaultClient: S3Client, vaultBucket: String, entry: PausedObjectStore) async throws {
         var manifest = try await loadManifest(vaultClient: vaultClient, vaultBucket: vaultBucket)
+        manifest.stores.removeAll { $0.id == entry.id || $0.vaultPrefix == entry.vaultPrefix }
         manifest.stores.append(entry)
         let data = try JSONEncoder.pauseEncoder.encode(manifest)
         try await vaultClient.uploadObject(bucket: vaultBucket, key: Self.manifestKey, data: data, contentType: "application/json")
@@ -568,6 +541,8 @@ final class ObjectStorePauseService: Sendable {
     }
 
     func discardPausedStore(_ paused: PausedObjectStore) async throws {
+        guard paused.region == region else { throw CivoAPIError.noRegion }
+        try Task.checkCancellation()
         guard let vault = try await findVault(), let vaultCredId = vault.credentialId else {
             throw PauseError.vaultNotFound
         }
@@ -576,7 +551,7 @@ final class ObjectStorePauseService: Sendable {
               let ak = cred.accessKeyId, let sk = cred.secretAccessKeyId else {
             throw PauseError.missingVaultCredentials
         }
-        let client = S3Client(endpoint: endpoint, accessKey: ak, secretKey: sk, region: CivoConfig.shared.region)
+        let client = S3Client(endpoint: endpoint, accessKey: ak, secretKey: sk, region: region, session: session)
 
         // Delete any remaining vault data for this store
         let vaultFiles = try await client.listAllObjects(bucket: vault.name, prefix: paused.vaultPrefix)
@@ -584,7 +559,7 @@ final class ObjectStorePauseService: Sendable {
             try await client.deleteObjects(bucket: vault.name, keys: vaultFiles.map(\.key))
         }
         // Delete .restored flag if present
-        let restoredFlag = "\(paused.vaultPrefix).restored"
+        let restoredFlag = "restored/\(paused.id)"
         try? await client.deleteObject(bucket: vault.name, key: restoredFlag)
 
         // Remove from manifest
@@ -605,9 +580,9 @@ final class ObjectStorePauseService: Sendable {
               let ak = cred.accessKeyId, let sk = cred.secretAccessKeyId else {
             throw PauseError.missingVaultCredentials
         }
-        let client = S3Client(endpoint: endpoint, accessKey: ak, secretKey: sk, region: CivoConfig.shared.region)
+        let client = S3Client(endpoint: endpoint, accessKey: ak, secretKey: sk, region: region, session: session)
         var manifest = try await loadManifest(vaultClient: client, vaultBucket: vault.name)
-        if let idx = manifest.stores.firstIndex(where: { $0.originalName == storeName }) {
+        if let idx = manifest.stores.firstIndex(where: { $0.originalName == storeName && $0.region == region }) {
             let old = manifest.stores[idx]
             manifest.stores[idx] = PausedObjectStore(
                 id: old.id, originalName: old.originalName, originalMaxSize: old.originalMaxSize,
@@ -619,24 +594,28 @@ final class ObjectStorePauseService: Sendable {
             try await client.uploadObject(bucket: vault.name, key: Self.manifestKey, data: data, contentType: "application/json")
             saveLocalManifest(manifest)
             Log.info("Updated credential for paused store '\(storeName)': credentialId=\(credentialId), accessKeyId=\(accessKeyId.map { "***\($0.suffix(4))" } ?? "nil")")
+        } else {
+            throw PauseError.vaultDataMissing(storeName)
         }
     }
 
     // MARK: - Local Fallback
 
-    private static let localManifestKey = "CivoCloudManager.pausedStores"
+    private var localManifestURL: URL {
+        let regionName = region.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return manifestDirectory.appending(path: "\(storeService.account.cacheKey)-\(regionName).json")
+    }
 
     private func loadLocalManifest() -> PausedStoreManifest {
-        guard let data = AppEnvironment.defaults.data(forKey: Self.localManifestKey) else {
-            return PausedStoreManifest(stores: [])
-        }
+        guard let data = try? Data(contentsOf: localManifestURL) else { return PausedStoreManifest(stores: []) }
         return (try? JSONDecoder.pauseDecoder.decode(PausedStoreManifest.self, from: data)) ?? PausedStoreManifest(stores: [])
     }
 
     private func saveLocalManifest(_ manifest: PausedStoreManifest) {
-        if let data = try? JSONEncoder.pauseEncoder.encode(manifest) {
-            AppEnvironment.defaults.set(data, forKey: Self.localManifestKey)
-        }
+        do {
+            try FileManager.default.createDirectory(at: manifestDirectory, withIntermediateDirectories: true)
+            try JSONEncoder.pauseEncoder.encode(manifest).write(to: localManifestURL, options: .atomic)
+        } catch { Log.error("Could not cache the paused-store manifest") }
     }
 
     // MARK: - Vault Capacity
@@ -670,19 +649,26 @@ final class ObjectStorePauseService: Sendable {
 
     // MARK: - Helpers
 
+    private func verifySourceUnchanged(client: S3Client, bucket: String, snapshot: [S3Object]) async throws {
+        let current = try await client.listAllObjects(bucket: bucket, prefix: "")
+        let original = Dictionary(uniqueKeysWithValues: snapshot.map { ($0.key, $0) })
+        guard current.count == snapshot.count, current.allSatisfy({ object in
+            guard let before = original[object.key] else { return false }
+            return before.size == object.size && before.lastModified == object.lastModified
+        }) else { throw PauseError.sourceChanged }
+    }
+
     /// Verifies that copied objects match source objects by key and size.
-    /// The `prefix` is stripped from source keys before comparison.
-    private func verifyObjects(source: [S3Object], copied: [S3Object], prefix: String) throws {
+    private func verifyObjects(source: [S3Object], copied: [S3Object], sourcePrefix: String, copiedPrefix: String) throws {
         guard copied.count == source.count else {
             throw PauseError.verificationFailed(expected: source.count, actual: copied.count)
         }
-        // Build lookup: strip prefix from source keys → size
         let sourceMap = Dictionary(uniqueKeysWithValues: source.map { obj -> (String, Int) in
-            let key = obj.key.hasPrefix(prefix) ? String(obj.key.dropFirst(prefix.count)) : obj.key
+            let key = String(obj.key.dropFirst(sourcePrefix.count))
             return (key, obj.size)
         })
         for obj in copied {
-            let key = obj.key.hasPrefix(prefix) ? String(obj.key.dropFirst(prefix.count)) : obj.key
+            let key = String(obj.key.dropFirst(copiedPrefix.count))
             guard let expectedSize = sourceMap[key] else {
                 throw PauseError.verificationFailed(expected: source.count, actual: copied.count)
             }
@@ -723,10 +709,15 @@ enum PauseError: LocalizedError {
     case storeNotReady
     case vaultDataMissing(String)
     case vaultDataIncomplete(String, expected: Int, actual: Int)
-    case storeExistsWithDifferentCredential(String)
+    case storeAlreadyExists(String)
+    case backupAlreadyExists(String)
+    case sourceChanged
+    case protectedVault
 
     var errorDescription: String? {
         switch self {
+        case .protectedVault: return String(localized: "The backup vault cannot be paused.")
+        case .sourceChanged: return String(localized: "The source changed during backup. It has not been deleted. Stop all writes before pausing and keep or explicitly discard the incomplete backup.")
         case .missingCredentials: return "Missing object store credentials"
         case .missingVaultCredentials: return "Missing vault credentials"
         case .vaultNotFound: return "Vault store not found. Please set up the vault first."
@@ -734,7 +725,8 @@ enum PauseError: LocalizedError {
         case .storeNotReady: return "Object store did not become ready in time"
         case .vaultDataMissing(let name): return "No data found in vault for '\(name)'. The backup may be lost."
         case .vaultDataIncomplete(let name, let expected, let actual): return "Vault backup for '\(name)' is incomplete: \(actual)/\(expected) files. Resume aborted to protect data."
-        case .storeExistsWithDifferentCredential(let name): return "Store '\(name)' already exists with different credentials. Delete it first or use the existing store."
+        case .storeAlreadyExists(let name): return String(localized: "Store '\(name)' already exists. Keep the backup and inspect the existing store. To retry a partial restore, first preserve any needed data and remove that partial store manually.")
+        case .backupAlreadyExists(let name): return String(localized: "A backup for '\(name)' already exists. Restore or explicitly discard it before pausing this store.")
         }
     }
 }

@@ -19,6 +19,8 @@ extension Notification.Name {
 struct CivoAccount: Equatable, Sendable {
     private let fingerprint: SHA256.Digest
 
+    var cacheKey: String { fingerprint.map { String(format: "%02x", $0) }.joined() }
+
     init(apiKey: String) {
         fingerprint = SHA256.hash(data: Data(apiKey.utf8))
     }

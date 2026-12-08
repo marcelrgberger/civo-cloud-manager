@@ -5863,6 +5863,7 @@ extension ObjectStoreCredentialChangeTests {
             await vm.loadObjectStoreDetail("bucket")
             await vm.credentialSwitcher.begin(for: api.store)
             let paused = PausedObjectStore(id: "paused", originalName: "photos", originalMaxSize: 500, credentialId: "old", accessKeyId: "old", region: "LON1", endpoint: "example.invalid", pausedAt: Date(), fileCount: 0, totalSizeBytes: 0, vaultPrefix: "paused/")
+            vm.pausedStores = [paused]
             let assignment: Task<Void, Never>?
             if mode == 0 { vm.pauseObjectStore(api.store); assignment = nil }
             else if mode == 1 { vm.resumeObjectStore(paused); assignment = nil }
