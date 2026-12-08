@@ -513,7 +513,7 @@ final class ObjectStorePauseService: Sendable {
             let entry = PausedObjectStore(
                 id: UUID().uuidString,
                 originalName: String(storeName),
-                originalMaxSize: Self.defaultVaultSize,
+                originalMaxSize: Self.recoveredCapacity(bytes: totalBytes),
                 credentialId: nil,
                 accessKeyId: nil,
                 region: region,
@@ -636,6 +636,14 @@ final class ObjectStorePauseService: Sendable {
     }
 
     // MARK: - Vault Capacity
+
+    static func recoveredCapacity(bytes: Int64) -> Int {
+        // Decimal GB is conservative even when the provider allocates GiB. Work in GB to avoid byte overflow.
+        let bytes = max(0, bytes)
+        let gigabytes = bytes / 1_000_000_000 + (bytes % 1_000_000_000 == 0 ? 0 : 1)
+        let withHeadroom = gigabytes + (gigabytes + 9) / 10
+        return max(defaultVaultSize, Int((withHeadroom + 499) / 500) * 500)
+    }
 
     private func ensureVaultCapacity(vault: CivoObjectStore, additionalGB: Int, vaultClient: S3Client) async throws {
         let currentMax = vault.maxSize ?? Self.defaultVaultSize
