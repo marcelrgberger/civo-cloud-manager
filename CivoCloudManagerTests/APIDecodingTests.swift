@@ -6943,3 +6943,135 @@ struct ReservedIPTests {
         #expect(env.controller.notice == nil)
     }
 }
+
+@Suite("Quota ring numbers")
+struct QuotaNumberFormatTests {
+    private let english = Locale(identifier: "en_US")
+    private let german = Locale(identifier: "de_DE")
+
+    @Test("Values below one thousand stay exact")
+    func smallValues() {
+        #expect(QuotaNumberFormat.compact(0, locale: english) == "0")
+        #expect(QuotaNumberFormat.compact(7, locale: english) == "7")
+        #expect(QuotaNumberFormat.compact(999, locale: english) == "999")
+    }
+
+    @Test("Thousands and millions are shortened, never rounded up")
+    func largeValues() {
+        #expect(QuotaNumberFormat.compact(1_000, locale: english) == "1k")
+        #expect(QuotaNumberFormat.compact(1_100, locale: english) == "1.1k")
+        #expect(QuotaNumberFormat.compact(1_999, locale: english) == "1.9k")
+        #expect(QuotaNumberFormat.compact(12_345, locale: english) == "12k")
+        #expect(QuotaNumberFormat.compact(999_999, locale: english) == "999k")
+        #expect(QuotaNumberFormat.compact(1_250_000, locale: english) == "1.2M")
+    }
+
+    @Test("The decimal separator follows the locale")
+    func localeSeparator() {
+        #expect(QuotaNumberFormat.compact(1_100, locale: german) == "1,1k")
+        #expect(QuotaNumberFormat.usage(1_500, of: 5_000, locale: german) == "1,5k/5k")
+    }
+
+    @Test("Usage and limit fit the ring")
+    func usageFitsRing() {
+        #expect(QuotaNumberFormat.usage(1_100, of: 2_000, locale: english) == "1.1k/2k")
+        #expect(QuotaNumberFormat.usage(3, of: 16, locale: english) == "3/16")
+        for (usage, limit) in [(1_100, 2_000), (999_999, 999_999), (9_999, 10_000), (123, 999)] {
+            #expect(QuotaNumberFormat.usage(usage, of: limit, locale: english).count <= 9)
+        }
+    }
+
+    @Test("Unequal values in the same rounding step never read as the limit reached")
+    func unequalValuesStayDistinct() {
+        #expect(QuotaNumberFormat.usage(1_100, of: 1_199, locale: english) == "1100/1199")
+        #expect(QuotaNumberFormat.usage(12_000, of: 12_500, locale: english) == "12k/12.5k")
+        #expect(QuotaNumberFormat.usage(4_350, of: 4_359, locale: english) == "4350/4359")
+        #expect(QuotaNumberFormat.usage(1_200_000, of: 1_250_000, locale: english) == "1.2M/1.25M")
+        #expect(QuotaNumberFormat.usage(1_100, of: 1_199, locale: german) == "1100/1199")
+        #expect(QuotaNumberFormat.usage(12_000, of: 12_500, locale: german) == "12k/12,5k")
+    }
+
+    @Test("Usage over the limit stays distinguishable and is not rounded up")
+    func overLimitStaysDistinct() {
+        #expect(QuotaNumberFormat.usage(1_199, of: 1_100, locale: english) == "1199/1100")
+        #expect(QuotaNumberFormat.usage(12_500, of: 12_000, locale: english) == "12.5k/12k")
+        #expect(QuotaNumberFormat.usage(12_999, of: 12_000, locale: english) == "12.9k/12k")
+    }
+
+    @Test("Equal values keep the short form")
+    func equalValues() {
+        #expect(QuotaNumberFormat.usage(1_199, of: 1_199, locale: english) == "1.1k/1.1k")
+    }
+
+    @Test("Shortened text of different values always differs")
+    func neverIdenticalForDifferentValues() {
+        let values = [999, 1_000, 1_001, 1_099, 1_100, 1_199, 9_999, 10_000, 12_345, 12_349, 99_999, 999_999, 1_000_000, 1_234_567, 1_234_568]
+        for usage in values {
+            for limit in values where usage != limit {
+                let parts = QuotaNumberFormat.usage(usage, of: limit, locale: english).split(separator: "/")
+                #expect(parts.count == 2 && parts[0] != parts[1], "\(usage)/\(limit)")
+            }
+        }
+    }
+}
+
+@Suite("Kubernetes version display")
+struct KubernetesVersionDisplayTests {
+    @Test("A cluster's reported version reads like Civo's offered versions")
+    func clusterVersionMatchesOffered() {
+        #expect(KubernetesVersionNumber.displayText("1.29.6-k3s1") == "v1.29.6+k3s1")
+        #expect(KubernetesVersionNumber.displayText("1.31.2-k3s1") == "v1.31.2+k3s1")
+        #expect(KubernetesVersionNumber.displayText("1.30.6+k3s1") == "v1.30.6+k3s1")
+        #expect(KubernetesVersionNumber.displayText("v1.30.6+k3s1") == "v1.30.6+k3s1")
+    }
+
+    @Test("Versions without a build suffix get only the prefix")
+    func plainVersion() {
+        #expect(KubernetesVersionNumber.displayText("1.28.0") == "v1.28.0")
+    }
+
+    @Test("An unknown format is shown as reported")
+    func unknownFormat() {
+        #expect(KubernetesVersionNumber.displayText("talos-1.2") == "talos-1.2")
+        #expect(KubernetesVersionNumber.displayText("") == "")
+    }
+
+    @Test("An offered version shows its label in the same spelling")
+    func offeredVersion() {
+        let labelled = CivoKubernetesVersion(version: "1.30.6-k3s1", flatVersion: nil, label: "v1.30.6+k3s1", type: "stable", isDefault: true, clusterType: "k3s")
+        let unlabelled = CivoKubernetesVersion(version: "1.30.6-k3s1", flatVersion: nil, label: nil, type: "stable", isDefault: nil, clusterType: nil)
+        #expect(labelled.displayText == "v1.30.6+k3s1")
+        #expect(unlabelled.displayText == "v1.30.6+k3s1")
+        #expect(unlabelled.version == "1.30.6-k3s1")
+    }
+
+    @Test("Upgrade notices and errors show versions in the same spelling")
+    @MainActor
+    func noticesAndErrors() {
+        let target = KubernetesUpgradeTarget(clusterId: "c1", clusterName: "prod", region: "LON1", account: CivoAccount(apiKey: "key-a"), fromVersion: "1.29.6-k3s1")
+        let accepted = KubernetesUpgradeController.acceptedMessage(for: target, version: "1.30.6+k3s1")
+        #expect(accepted.contains("v1.29.6+k3s1") && accepted.contains("v1.30.6+k3s1"))
+        #expect(!accepted.contains("1.29.6-k3s1"))
+        #expect(KubernetesUpgradeController.unreadableAnswerMessage(for: target, version: "1.30.6-k3s1").contains("v1.30.6+k3s1"))
+        #expect(KubernetesUpgradeError.upgradeAlreadyRequested("1.30.6-k3s1").message.contains("v1.30.6+k3s1"))
+        #expect(KubernetesUpgradeError.targetUnavailable("1.30.6-k3s1").message.contains("v1.30.6+k3s1"))
+    }
+}
+
+@Suite("Cost amounts")
+struct CostFormatTests {
+    /// Locale-dependent spaces (U+00A0, U+202F) normalised so the expectation reads plainly.
+    private func cost(_ value: Double, _ localeIdentifier: String) -> String {
+        value.formatted(CivoCharge.costFormat.locale(Locale(identifier: localeIdentifier)))
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    @Test("Amounts keep two decimals and follow the locale")
+    func localeFormat() {
+        #expect(cost(71.74, "en_US") == "$71.74")
+        #expect(cost(71.74, "de_DE") == "71,74 $")
+        #expect(cost(283.049, "de_DE") == "283,05 $")
+        #expect(cost(0, "en_US") == "$0.00")
+    }
+}

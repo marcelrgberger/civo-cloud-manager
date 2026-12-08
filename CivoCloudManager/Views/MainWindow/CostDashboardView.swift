@@ -156,7 +156,7 @@ struct CostDashboardView: View {
     private var periodPicker: some View {
         Picker("Period", selection: $period) {
             ForEach(ChargePeriod.allCases, id: \.self) { p in
-                Text(p.rawValue).tag(p)
+                Text(p.title).tag(p)
             }
         }
         .pickerStyle(.segmented)
@@ -166,10 +166,10 @@ struct CostDashboardView: View {
         GroupBox {
             HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Actual (\(period.rawValue))")
+                    Text("Estimated (\(period.title))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Text("$\(totalCost, specifier: "%.2f")")
+                    Text(totalCost, format: CivoCharge.costFormat)
                         .font(.system(.title, design: .rounded).bold())
                 }
                 if period == .currentMonth {
@@ -178,7 +178,7 @@ struct CostDashboardView: View {
                         Text("Projected (full month)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Text("~$\(projectedMonthlyCost, specifier: "%.2f")")
+                        Text(verbatim: "~" + projectedMonthlyCost.formatted(CivoCharge.costFormat))
                             .font(.system(.title2, design: .rounded).bold())
                             .foregroundStyle(.secondary)
                     }
@@ -199,7 +199,7 @@ struct CostDashboardView: View {
                         Image(systemName: item.icon)
                             .foregroundStyle(item.color)
                             .frame(width: 20)
-                        Text(item.type)
+                        Text(CivoCharge.displayName(ofResourceType: item.type))
                             .font(.callout)
                         Spacer()
 
@@ -213,7 +213,7 @@ struct CostDashboardView: View {
                             .frame(width: 60, height: 8)
                         }
 
-                        Text("$\(item.cost, specifier: "%.2f")")
+                        Text(item.cost, format: CivoCharge.costFormat)
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 80, alignment: .trailing)
@@ -236,12 +236,12 @@ struct CostDashboardView: View {
                             Text(item.label)
                                 .font(.callout)
                                 .lineLimit(1)
-                            Text("\(item.type) — \(Int(item.hours))h")
+                            Text("\(CivoCharge.displayName(ofResourceType: item.type)) — \(Int(item.hours))h")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer()
-                        Text("$\(item.cost, specifier: "%.2f")")
+                        Text(item.cost, format: CivoCharge.costFormat)
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }

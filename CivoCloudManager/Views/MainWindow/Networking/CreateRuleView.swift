@@ -27,10 +27,10 @@ struct CreateRuleView: View {
 
             Section("Direction & Action") {
                 Picker("Direction", selection: $draft.direction) {
-                    ForEach(directions, id: \.self) { Text($0) }
+                    ForEach(directions, id: \.self) { Text(verbatim: FirewallRuleTerms.direction($0)) }
                 }
                 Picker("Action", selection: $action) {
-                    ForEach(actions, id: \.self) { Text($0) }
+                    ForEach(actions, id: \.self) { Text(verbatim: FirewallRuleTerms.action($0)) }
                 }
             }
 

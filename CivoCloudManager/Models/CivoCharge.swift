@@ -62,6 +62,13 @@ struct CivoCharge: Codable, Identifiable, Sendable {
     /// Hours in the estimated month used for every monthly cost shown.
     static let hoursPerMonth = 730.0
 
+    /// One locale-correct USD format for hourly rates, so a size card and a cost estimate show a price alike.
+    static let hourlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2...4))
+    /// Whole dollars, for a rough monthly figure.
+    static let monthlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(0))
+    /// Dollars and cents, for the spent and projected costs in the cost view.
+    static let costFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2))
+
     /// The hourly rate of a size such as `g3.small`, matched exactly or by a rate key containing the
     /// size name. nil when no positive rate is known, so a missing rate never reads as $0.
     static func hourlyRate(forSize sizeName: String, in rates: [String: Double] = hourlyRates) -> Double? {
@@ -128,6 +135,21 @@ struct CivoCharge: Codable, Identifiable, Sendable {
         if code.contains("ip") { return "IP Address" }
         if code.contains("snapshot") { return "Snapshot" }
         return "Other"
+    }
+
+    /// The localized name of a `resourceType`, which itself stays an English grouping key.
+    static func displayName(ofResourceType type: String) -> String {
+        switch type {
+        case "Database": String(localized: "Database")
+        case "Load Balancer": String(localized: "Load Balancer")
+        case "Kubernetes": String(localized: "Kubernetes")
+        case "Instance": String(localized: "Instance")
+        case "Volume": String(localized: "Volume")
+        case "Object Store": String(localized: "Object Store")
+        case "IP Address": String(localized: "IP Address")
+        case "Snapshot": String(localized: "Snapshot")
+        default: String(localized: "Other")
+        }
     }
 
     var icon: String {

@@ -537,7 +537,7 @@ struct InstanceDetailView: View {
     }
 
     private func resizeCostRow(_ estimate: ResizeCostEstimate) -> some View {
-        let rate = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2...4))
+        let rate = CivoCharge.hourlyPriceFormat
         let hourly = rate.sign(strategy: .always())
         let monthly = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2)).sign(strategy: .always())
         return Label {

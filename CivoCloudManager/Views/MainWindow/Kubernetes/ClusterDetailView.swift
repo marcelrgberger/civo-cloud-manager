@@ -158,7 +158,7 @@ struct ClusterDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if let version = cluster.kubernetesVersion ?? cluster.version {
-                        Text(version)
+                        Text(verbatim: KubernetesVersionNumber.displayText(version))
                             .font(.caption.monospaced())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -166,11 +166,11 @@ struct ClusterDetailView: View {
                             .clipShape(Capsule())
                     }
                     if let requestedVersion {
-                        Label("Upgrade to \(requestedVersion) requested", systemImage: "clock.arrow.circlepath")
+                        Label("Upgrade to \(KubernetesVersionNumber.displayText(requestedVersion)) requested", systemImage: "clock.arrow.circlepath")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else if let available = cluster.upgradeAvailableTo, !available.isEmpty {
-                        Text("Upgrade available: \(available)")
+                        Text("Upgrade available: \(KubernetesVersionNumber.displayText(available))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
