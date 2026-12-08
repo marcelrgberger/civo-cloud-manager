@@ -6,7 +6,7 @@ A native macOS app for managing Civo Cloud infrastructure from the menu bar and 
 
 The shipped app requires **macOS 15 or later**, matching the native Xcode target, and a Civo account with an API key. The app connects directly to Civo, Kubernetes and S3-compatible endpoints, asks public IP lookup services for your address and shows the publisher's support portal in the Support tab. SwiftUI, Foundation, Security, CryptoKit, StoreKit and other Apple frameworks provide the implementation; no third-party runtime dependencies or cloud CLI are required.
 
-Pause and restore currently support individual objects up to 64 MiB. Larger objects are rejected before copying or recreating a store; existing backups remain intact and can be recovered with an external S3 client. This limit also applies to backups created by older app versions.
+Pause and restore currently support individual objects up to 64 MiB. Larger objects are rejected before copying or recreating a store; existing backups remain intact and can be recovered with an external S3 client. This limit also applies to backups created by older app versions. New backups record object ACLs and tags privately and verify their restoration before deleting backup data. Older nonempty backups without this security metadata require recovery with an external S3 client and explicit permission setup.
 
 ## Features
 

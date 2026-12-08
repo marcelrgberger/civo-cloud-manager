@@ -174,6 +174,12 @@ final class ObjectStorePauseService: Sendable {
         let totalFiles = allObjects.count
         let totalBytes = Int64(allObjects.reduce(0) { $0 + $1.size })
 
+        var inventory: [PausedObjectStore.BackupObject] = []
+        for object in allObjects {
+            let security = try await sourceClient.readObjectSecurity(bucket: store.name, key: object.key)
+            inventory.append(.init(key: object.key, size: object.size, security: security))
+        }
+
         // Persist the intended inventory before any object copy, including empty backups.
         var entry = PausedObjectStore(
             id: UUID().uuidString,
@@ -188,7 +194,7 @@ final class ObjectStorePauseService: Sendable {
             totalSizeBytes: totalBytes,
             vaultPrefix: vaultPrefix,
             backupVerified: false,
-            inventory: allObjects.map { .init(key: $0.key, size: $0.size) }
+            inventory: inventory
         )
         try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
 
@@ -225,6 +231,13 @@ final class ObjectStorePauseService: Sendable {
         try verifyObjects(source: allObjects, copied: vaultObjects, sourcePrefix: "", copiedPrefix: vaultPrefix)
 
         try await verifySourceUnchanged(client: sourceClient, bucket: store.name, snapshot: allObjects)
+        for object in inventory {
+            guard let security = object.security,
+                  try await sourceClient.readObjectSecurity(bucket: store.name, key: object.key).matches(security),
+                  try await vaultClient.readObjectSecurity(bucket: vault.name, key: vaultPrefix + object.key).isPrivate() else {
+                throw S3Error.securityMismatch
+            }
+        }
         entry.backupVerified = true
         try await savePausedMetadata(vaultClient: vaultClient, vaultBucket: vault.name, entry: entry)
         try Task.checkCancellation()
@@ -276,6 +289,9 @@ final class ObjectStorePauseService: Sendable {
         guard !existingStores.contains(where: { $0.name == paused.originalName }) else {
             // Ownership may be unknown after orphan recovery; never overwrite a separately active store.
             throw PauseError.storeAlreadyExists(paused.originalName)
+        }
+        guard totalFiles == 0 || (paused.inventory?.count == totalFiles && paused.inventory?.allSatisfy({ $0.security != nil }) == true) else {
+            throw PauseError.securityMetadataMissing
         }
         let readyStore = try await createStoreWithCredential(paused)
 
@@ -334,6 +350,11 @@ final class ObjectStorePauseService: Sendable {
         if totalFiles > 0 {
             let restoredObjects = try await destClient.listAllObjects(bucket: paused.originalName, prefix: "")
             try verifyObjects(source: vaultObjects, copied: restoredObjects, sourcePrefix: paused.vaultPrefix, copiedPrefix: "")
+        }
+
+        for object in paused.inventory ?? [] {
+            guard let security = object.security else { throw PauseError.securityMetadataMissing }
+            try await destClient.restoreObjectSecurity(security, bucket: paused.originalName, key: object.key)
         }
 
         // 7. Mark as fully restored in vault (safety flag for auto-recovery)
@@ -721,9 +742,11 @@ enum PauseError: LocalizedError {
     case sourceChanged
     case protectedVault
     case backupNotVerified
+    case securityMetadataMissing
 
     var errorDescription: String? {
         switch self {
+        case .securityMetadataMissing: return String(localized: "This older backup has no saved object permissions or tags. Restore its data with an S3 client and set permissions explicitly; the backup has been kept.")
         case .backupNotVerified: return String(localized: "This backup is incomplete or its original inventory is unknown. Automatic restore is blocked. Keep the source and vault data, and inspect them with an S3 client before discarding anything.")
         case .protectedVault: return String(localized: "The backup vault cannot be paused.")
         case .sourceChanged: return String(localized: "The source changed during backup. It has not been deleted. Stop all writes before pausing and keep or explicitly discard the incomplete backup.")

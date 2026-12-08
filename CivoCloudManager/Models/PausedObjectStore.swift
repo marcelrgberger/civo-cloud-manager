@@ -19,6 +19,7 @@ struct PausedObjectStore: Codable, Identifiable, Sendable {
     struct BackupObject: Codable, Equatable, Sendable {
         let key: String
         let size: Int
+        var security: S3ObjectSecurity? = nil
     }
 
     func validateBackup(_ objects: [S3Object]) throws {
@@ -28,7 +29,7 @@ struct PausedObjectStore: Codable, Identifiable, Sendable {
             throw PauseError.vaultDataIncomplete(originalName, expected: fileCount, actual: objects.count)
         }
         if let inventory {
-            let expected = inventory.sorted { $0.key < $1.key }
+            let expected = inventory.map { BackupObject(key: $0.key, size: $0.size) }.sorted { $0.key < $1.key }
             let actual = objects.map { BackupObject(key: String($0.key.dropFirst(vaultPrefix.count)), size: $0.size) }.sorted { $0.key < $1.key }
             guard expected == actual, objects.allSatisfy({ $0.key.hasPrefix(vaultPrefix) }) else {
                 throw PauseError.backupNotVerified
