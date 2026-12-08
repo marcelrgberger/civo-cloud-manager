@@ -6,8 +6,8 @@ struct SizePickerGrid: View {
     var filterPrefix: String? = nil // e.g. "Kubernetes", "Instance", "Database"
 
     private var applicableSizes: [CivoSize] {
-        guard let prefix = filterPrefix else { return sizes }
-        return sizes.filter { ($0.type ?? "").localizedCaseInsensitiveContains(prefix) || ($0.name).contains(prefix.lowercased()) }
+        guard let prefix = filterPrefix else { return sizes.filter { $0.selectable != false } }
+        return sizes.filter { $0.isOffered(for: prefix) }
     }
 
     private var sizeTypes: [String] {
@@ -65,6 +65,8 @@ struct SizePickerGrid: View {
                         SizeCard(size: size, isSelected: selectedSize == size.name)
                     }
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier(AccessibilityID.size(size.name))
                     .onTapGesture {
                         selectedSize = size.name
                     }

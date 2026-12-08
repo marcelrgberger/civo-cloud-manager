@@ -92,8 +92,8 @@ struct RecoveryRebootStore {
 
     private static let key = "CivoRecoveryChangesAwaitingReboot"
     static let standard = RecoveryRebootStore(
-        read: { UserDefaults.standard.data(forKey: key) },
-        write: { UserDefaults.standard.set($0, forKey: key) }
+        read: { AppEnvironment.defaults.data(forKey: key) },
+        write: { AppEnvironment.defaults.set($0, forKey: key) }
     )
 
     private struct Entry: Codable {
@@ -151,6 +151,7 @@ final class InstanceViewModel {
     var saveError: String?
     var showSuccess = false
 
+    private(set) var creationSSHKeys: [CivoSSHKey] = []
     var availableNetworks: [CivoNetwork] = []
     var availableFirewalls: [CivoFirewall] = []
     var availableSizes: [CivoSize] = []
@@ -182,10 +183,9 @@ final class InstanceViewModel {
     }
 
     private let sshKeyService = CivoSSHKeyService()
-    private let networkService = CivoNetworkService()
-    private let firewallService = CivoFirewallService()
-    private let sizeService = CivoSizeService()
-    private let quotaService = CivoQuotaService()
+    private let creationAPI: CivoAPIClient
+    private var creationClient: CivoAPIClient?
+    private var creationLoadID = UUID()
     private let credentials: InstanceCredentialStore
     private let api: any InstanceAPI
     private let volumes: any InstanceVolumeAPI
@@ -211,6 +211,7 @@ final class InstanceViewModel {
     init(
         credentials: InstanceCredentialStore? = nil,
         api: any InstanceAPI = CivoInstanceService(),
+        creationAPI: CivoAPIClient = .shared,
         volumes: any InstanceVolumeAPI = CivoVolumeService(),
         recoveryReboots: RecoveryRebootStore = .standard,
         loadSSHKeys: (@Sendable () async throws -> [CivoSSHKey])? = nil,
@@ -225,6 +226,7 @@ final class InstanceViewModel {
     ) {
         self.credentials = credentials ?? .shared
         self.api = api
+        self.creationAPI = creationAPI
         self.volumes = volumes
         self.recoveryReboots = recoveryReboots
         recoveryChangesAwaitingReboot = recoveryReboots.load()
@@ -373,26 +375,56 @@ final class InstanceViewModel {
         return status != "active" && status != "error"
     }
 
+    func invalidateCreationForm() {
+        creationLoadID = UUID()
+        creationClient = nil
+        availableNetworks = []
+        availableFirewalls = []
+        availableSizes = []
+        availableDiskImages = []
+        creationSSHKeys = []
+        creationQuota = nil
+    }
+
+    private func isCurrentCreationContext(_ client: CivoAPIClient) -> Bool {
+        client.account == creationAPI.account && Self.isSameRegion(client.region, creationAPI.region)
+    }
+
     func loadFormData() async {
+        invalidateCreationForm()
+        saveError = nil
+        let loadID = creationLoadID
+        let client = creationAPI.scoped()
         do {
-            async let nets = networkService.listNetworks()
-            async let fws = firewallService.listFirewalls()
-            async let sizes = sizeService.listSizes()
-            async let images = sizeService.listDiskImages()
-            availableNetworks = try await nets
-            availableFirewalls = try await fws
-            availableSizes = try await sizes
-            availableDiskImages = try await images
+            async let networks: [CivoNetwork] = client.getArray(path: "/networks")
+            async let firewalls: [CivoFirewall] = client.getArray(path: "/firewalls")
+            async let sizes: [CivoSize] = client.getArray(path: "/sizes")
+            async let images: [CivoDiskImage] = client.getArray(path: "/disk_images")
+            async let keys: [CivoSSHKey] = client.getArray(path: "/sshkeys", regionRequired: false)
+            let catalog = try await (networks, firewalls, sizes, images, keys)
+            let quota: CivoQuota? = try? await client.get(path: "/quota", regionRequired: false)
+            guard loadID == creationLoadID, isCurrentCreationContext(client) else { return }
+            availableNetworks = catalog.0
+            availableFirewalls = catalog.1
+            availableSizes = catalog.2.filter { $0.isOffered(for: "Instance") }
+            availableDiskImages = catalog.3.filter(\.isReadyForCreation)
+            creationSSHKeys = catalog.4
+            creationQuota = quota
+            creationClient = client
         } catch {
+            guard loadID == creationLoadID, isCurrentCreationContext(client) else { return }
             saveError = CivoAPIError.userMessage(error)
-            Log.error("Failed to load form data: \(error.localizedDescription)")
         }
-        do {
-            creationQuota = try await quotaService.getQuota()
-        } catch {
-            creationQuota = nil
-            Log.error("Failed to load quota for instance creation: \(error.localizedDescription)")
-        }
+    }
+
+    func canCreate(_ form: InstanceCreationForm) -> Bool {
+        guard let client = creationClient, isCurrentCreationContext(client) else { return false }
+        return form.requestBody() != nil
+            && availableSizes.contains { $0.name == form.size }
+            && availableDiskImages.contains { $0.id == form.diskImage }
+            && availableNetworks.contains { $0.id == form.networkId }
+            && (form.firewallId.isEmpty || availableFirewalls.contains { $0.id == form.firewallId && $0.networkId == form.networkId })
+            && (form.sshKeyId.isEmpty || creationSSHKeys.contains { $0.id == form.sshKeyId })
     }
 
     /// The most instances one Create may request for `form`, from the quota loaded with the form data.
@@ -411,7 +443,11 @@ final class InstanceViewModel {
 
     /// Sends the form. More than one instance is created only after `BulkCreationConfirmation` was confirmed.
     func createInstance(_ form: InstanceCreationForm) async -> Bool {
-        guard let body = form.requestBody() else { return false }
+        guard let body = form.requestBody(), let client = creationClient, canCreate(form) else {
+            saveError = String(localized: "The account, region or available creation options changed. Reload the form and review its selections.")
+            return false
+        }
+        let loadID = creationLoadID
         guard isAccessAllowed() else {
             saveError = InstanceTargetError.accessRevoked.message
             return false
@@ -426,23 +462,36 @@ final class InstanceViewModel {
         defer { isSaving = false }
 
         do {
-            let response = try await api.createInstance(body)
+            let response = try await CivoInstanceService(api: client).createInstance(body)
+            guard acknowledgeCreation(in: client, loadID: loadID) else { return false }
             showCreatedInstances()
             showSuccess = true
             await refresh()
+            guard acknowledgeCreation(in: client, loadID: loadID) else { return false }
             if response.setsInitialPassword { creationNotice = Self.initialPasswordNotice }
             return true
         } catch CivoAPIError.decodingError {
+            guard acknowledgeCreation(in: client, loadID: loadID) else { return false }
             // Civo answered with success, so instances may have been created: show the list before a retry.
             showCreatedInstances()
             await refresh()
+            guard acknowledgeCreation(in: client, loadID: loadID) else { return false }
             error = String(localized: "Civo accepted the request, but its answer could not be read. Check the instance list before creating again.")
             if form.sshKeyId.isEmpty { creationNotice = Self.initialPasswordNotice }
             return true
         } catch {
+            guard loadID == creationLoadID, isCurrentCreationContext(client) else { return false }
             saveError = CivoAPIError.userMessage(error)
             return false
         }
+    }
+
+    private func acknowledgeCreation(in client: CivoAPIClient, loadID: UUID) -> Bool {
+        guard loadID == creationLoadID, isCurrentCreationContext(client) else {
+            saveError = String(localized: "Civo accepted the creation request for the previous account or form in \(client.region). Check that account's instance list before retrying.")
+            return false
+        }
+        return true
     }
 
     /// Closes the form and returns to the list, where the new instances and the creation notice are shown.

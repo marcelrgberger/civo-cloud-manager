@@ -131,6 +131,9 @@ struct ObjectStoreListView: View {
                                     .foregroundStyle(.orange)
 
                                 VStack(alignment: .leading, spacing: 2) {
+                                    if paused.backupVerified == false {
+                                        Text("Incomplete or unverified backup").foregroundStyle(.orange).font(.caption)
+                                    }
                                     Text(paused.originalName)
                                         .fontWeight(.medium)
                                     Text("\(paused.fileCount) files, \(paused.totalSizeDisplay) — paused \(paused.pausedAtDisplay)")
@@ -159,7 +162,8 @@ struct ObjectStoreListView: View {
                                                         id: paused.id, originalName: paused.originalName, originalMaxSize: paused.originalMaxSize,
                                                         credentialId: cred.id, accessKeyId: cred.accessKeyId,
                                                         region: paused.region, endpoint: paused.endpoint, pausedAt: paused.pausedAt,
-                                                        fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix
+                                                        fileCount: paused.fileCount, totalSizeBytes: paused.totalSizeBytes, vaultPrefix: paused.vaultPrefix,
+                                                        backupVerified: paused.backupVerified, inventory: paused.inventory
                                                     )
                                                     Task {
                                                         await vm.assignCredentialAndResume(paused, credentialId: cred.id, accessKeyId: cred.accessKeyId)
@@ -209,7 +213,7 @@ struct ObjectStoreListView: View {
                 }
 
                 // Vault info
-                if vm.vaultEnabled, let vault = vm.objectStores.first(where: { $0.name == ObjectStorePauseService.vaultName }) {
+                if vm.vaultEnabled, let vault = vm.objectStores.first(where: { ObjectStorePauseService.isVaultName($0.name) }) {
                     Section("Vault") {
                         HStack(spacing: 12) {
                             Image(systemName: "archivebox.fill")
@@ -217,7 +221,7 @@ struct ObjectStoreListView: View {
                                 .foregroundStyle(.cyan)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(ObjectStorePauseService.vaultName)
+                                Text(vault.name)
                                     .fontWeight(.medium)
                                 Text("\(vault.maxSizeDisplay) max — \(vm.pausedStores.count) paused store\(vm.pausedStores.count == 1 ? "" : "s")")
                                     .font(.caption)
@@ -239,6 +243,13 @@ struct ObjectStoreListView: View {
                 if let error = vm.error { ErrorBanner(message: error) }
                 if let pauseError = vm.pauseError { ErrorBanner(message: pauseError) }
                 if vm.objectStoreCompleteness.mayBeMissingItems || vm.credentialCompleteness.mayBeMissingItems { IncompleteListBanner() }
+
+                if vm.vaultEnabled {
+                    Text("Before pausing, stop all applications writing to the store. Backup verification and deletion cannot lock out external writes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                }
 
                 // Enable vault banner
                 if !vm.vaultEnabled && !vm.isLoading && !vm.visibleObjectStores.isEmpty {

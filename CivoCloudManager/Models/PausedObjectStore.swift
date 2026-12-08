@@ -13,6 +13,30 @@ struct PausedObjectStore: Codable, Identifiable, Sendable {
     let totalSizeBytes: Int64
     let vaultPrefix: String
 
+    var backupVerified: Bool? = nil
+    var inventory: [BackupObject]? = nil
+
+    struct BackupObject: Codable, Equatable, Sendable {
+        let key: String
+        let size: Int
+        var security: S3ObjectSecurity? = nil
+    }
+
+    func validateBackup(_ objects: [S3Object]) throws {
+        guard backupVerified != false else { throw PauseError.backupNotVerified }
+        guard objects.count == fileCount,
+              objects.reduce(Int64(0), { $0 + Int64($1.size) }) == totalSizeBytes else {
+            throw PauseError.vaultDataIncomplete(originalName, expected: fileCount, actual: objects.count)
+        }
+        if let inventory {
+            let expected = inventory.map { BackupObject(key: $0.key, size: $0.size) }.sorted { $0.key < $1.key }
+            let actual = objects.map { BackupObject(key: String($0.key.dropFirst(vaultPrefix.count)), size: $0.size) }.sorted { $0.key < $1.key }
+            guard expected == actual, objects.allSatisfy({ $0.key.hasPrefix(vaultPrefix) }) else {
+                throw PauseError.backupNotVerified
+            }
+        }
+    }
+
     var pausedAtDisplay: String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short

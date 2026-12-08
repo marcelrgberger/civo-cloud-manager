@@ -133,10 +133,10 @@ final class CivoAPIClient: Sendable {
     private let diagnostic: @Sendable (String) -> Void
 
     convenience init() {
-        let config = URLSessionConfiguration.default
+        let config = DemoNetwork.configuration(.default)
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60
-        let sensitive = URLSessionConfiguration.ephemeral
+        let sensitive = DemoNetwork.configuration(.ephemeral)
         sensitive.timeoutIntervalForRequest = 30
         sensitive.timeoutIntervalForResource = 60
         sensitive.urlCache = nil
@@ -157,6 +157,17 @@ final class CivoAPIClient: Sendable {
         self.settingsAPIKey = settingsAPIKey
         self.settingsRegion = settingsRegion
         self.diagnostic = diagnostic
+    }
+
+    var region: String { settingsRegion() }
+    var account: CivoAccount { CivoAccount(apiKey: settingsAPIKey()) }
+
+    /// Keeps a multi-request operation on the account and region it started with.
+    func scoped(apiKey: String? = nil, region: String? = nil) -> CivoAPIClient {
+        let key = apiKey ?? settingsAPIKey()
+        let region = region ?? settingsRegion()
+        return CivoAPIClient(session: session, sensitiveSession: sensitiveSession,
+                             settingsAPIKey: { key }, settingsRegion: { region }, diagnostic: diagnostic)
     }
 
     // MARK: - Public API

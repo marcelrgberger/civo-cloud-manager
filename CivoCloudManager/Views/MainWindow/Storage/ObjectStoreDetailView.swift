@@ -140,12 +140,10 @@ struct ObjectStoreDetailView: View {
                     }
                     .disabled(vm.operationGate.isBusy || !vm.isCredentialAccessAllowed)
                 }
-                if store.name != ObjectStorePauseService.vaultName {
-                    Button("Change Credential...") {
-                        Task { await vm.credentialSwitcher.begin(for: store) }
-                    }
-                    .disabled(vm.credentialChangeProblem(for: store) != nil)
-                    .help(vm.credentialChangeProblem(for: store)?.message ?? String(localized: "Change Credential..."))
+                if !ObjectStorePauseService.isVaultName(store.name) {
+                    Text(ObjectStoreCredentialChangeError.providerUnsupported.message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -169,7 +167,7 @@ struct ObjectStoreDetailView: View {
     private var resizeSection: some View {
         GroupBox("Resize") {
             VStack(alignment: .leading, spacing: 12) {
-                Stepper("New Size: \(newSize) GB", value: $newSize, in: 250...100000, step: 250)
+                Stepper("New Size: \(newSize) GB", value: $newSize, in: 500...100000, step: 500)
                 if newSize != (store.maxSize ?? 500) {
                     Button {
                         isResizing = true

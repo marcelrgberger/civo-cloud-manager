@@ -2,7 +2,7 @@ import SwiftUI
 
 struct LoadBalancerListView: View {
     @Bindable var vm: NetworkViewModel
-    @State private var deleteTarget: CivoLoadBalancer?
+    @State private var deleteTarget: (resource: CivoLoadBalancer, context: LoadBalancerContext)?
 
     var body: some View {
         Group {
@@ -74,7 +74,9 @@ struct LoadBalancerListView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button("Delete", role: .destructive) { deleteTarget = lb }
+                        Button("Delete", role: .destructive) {
+                            if let context = vm.loadBalancersContext { deleteTarget = (lb, context) }
+                        }
                     }
                 }
             }
@@ -96,8 +98,8 @@ struct LoadBalancerListView: View {
         .overlay { if vm.isLoading && vm.loadBalancers.isEmpty { ProgressView("Loading load balancers...") } }
         .sheet(isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
             if let target = deleteTarget {
-                DeleteConfirmationSheet(resourceType: "Load Balancer", resourceName: target.name, onConfirm: {
-                    Task { await vm.removeLoadBalancer(target.id) }
+                DeleteConfirmationSheet(resourceType: "Load Balancer", resourceName: target.resource.name, onConfirm: {
+                    Task { await vm.removeLoadBalancer(target.resource.id, context: target.context) }
                     deleteTarget = nil
                 }, onCancel: { deleteTarget = nil })
             }

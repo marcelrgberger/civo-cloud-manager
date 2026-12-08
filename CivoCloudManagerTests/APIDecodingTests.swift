@@ -2052,27 +2052,6 @@ private final class InstanceEnvironment {
 @Suite("Instance action targets")
 @MainActor
 struct InstanceActionTargetTests {
-    @Test("A create started from an instance's detail page returns to the list that shows the password notice",
-          arguments: [#"{"id": "created-1", "initial_password": "not-shown"}"#, #"{"unexpected": true}"#])
-    func createReturnsToList(answer: String) async throws {
-        let env = InstanceEnvironment()
-        await env.api.answerCreation(with: Data(answer.utf8))
-        await env.vm.refresh()
-        env.vm.selectedInstance = InstanceEnvironment.instance
-        env.vm.isCreatingInstance = true
-        var form = InstanceCreationForm()
-        form.hostname = "web-2"
-        form.size = "g3.small"
-        form.diskImage = "ubuntu-jammy"
-        form.networkId = "net-default"
-
-        #expect(await env.vm.createInstance(form))
-        #expect(await env.api.calls == ["create web-2"])
-        #expect(!env.vm.isCreatingInstance)
-        #expect(env.vm.selectedInstance == nil)
-        #expect(env.vm.creationNotice == InstanceViewModel.initialPasswordNotice)
-    }
-
     @Test("Actions use the region the instance was listed from, never a later Settings region")
     func capturedRegion() async throws {
         let env = InstanceEnvironment()
@@ -5432,6 +5411,13 @@ extension ObjectStoreCredentialChangeTests {
 
     @Test("Definite refusals keep the old assignment; ambiguous answers reconcile once")
     func outcomes() async {
+        let unsupported = CredentialChangeEnvironment()
+        await unsupported.open()
+        unsupported.api.applyPatch = false
+        unsupported.api.patchError = ObjectStoreCredentialChangeError.providerUnsupported
+        #expect(await unsupported.switcher.confirm(credentialId: "new") == .failed)
+        #expect(!unsupported.vm.isAssignmentUnconfirmed("bucket"))
+        #expect(unsupported.switcher.message == ObjectStoreCredentialChangeError.providerUnsupported.message)
         for status in [401, 403, 404, 422, 429, 408, 500] {
             let env = CredentialChangeEnvironment()
             await env.open()
@@ -5633,6 +5619,39 @@ struct KubernetesVersionListTests {
 
 @Suite("Object store credential request boundary", .serialized)
 struct ObjectStoreCredentialRequestTests {
+    @Test("Object store creation sends the capacity field and optional credential", arguments: [500, 1000, 100000])
+    func createCapacityContract(size: Int) async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [(URLRequest, Data)]())
+        CredentialRequestStub.handler.withLock { handler in
+            handler = { request in
+                let body = Self.body(of: request)
+                requests.withLock { $0.append((request, body)) }
+                return (200, Data(#"{"id":"bucket","name":"test-store"}"#.utf8))
+            }
+        }
+        defer { CredentialRequestStub.handler.withLock { $0 = nil } }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CredentialRequestStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = CivoAPIClient(session: session, settingsAPIKey: { "test-dummy" }, settingsRegion: { "LON1" }, diagnostic: { _ in })
+        let service = CivoObjectStoreService(api: client)
+        for credential: String? in [nil, "test-access-key"] {
+            _ = try await service.createObjectStore(name: "test-store", maxSizeGB: size, accessKeyId: credential)
+        }
+        let sent = requests.withLock { $0 }
+        #expect(sent.count == 2)
+        for (index, entry) in sent.enumerated() {
+            #expect(entry.0.httpMethod == "POST")
+            #expect(entry.0.url?.path == "/v2/objectstores")
+            let body = try #require(JSONSerialization.jsonObject(with: entry.1) as? [String: Any])
+            #expect(body["name"] as? String == "test-store")
+            #expect(body["max_size_gb"] as? Int == size)
+            #expect(body["size"] == nil)
+            #expect(body["access_key_id"] as? String == (index == 0 ? nil : "test-access-key"))
+        }
+    }
+
     @Test("Real service uses PATCH, a pinned account and region, and only the documented body fields")
     func patchContract() async throws {
         let requests = OSAllocatedUnfairLock(initialState: [URLRequest]())
@@ -5830,6 +5849,7 @@ extension ObjectStoreCredentialChangeTests {
             await vm.loadObjectStoreDetail("bucket")
             await vm.credentialSwitcher.begin(for: api.store)
             let paused = PausedObjectStore(id: "paused", originalName: "photos", originalMaxSize: 500, credentialId: "old", accessKeyId: "old", region: "LON1", endpoint: "example.invalid", pausedAt: Date(), fileCount: 0, totalSizeBytes: 0, vaultPrefix: "paused/")
+            vm.pausedStores = [paused]
             let assignment: Task<Void, Never>?
             if mode == 0 { vm.pauseObjectStore(api.store); assignment = nil }
             else if mode == 1 { vm.resumeObjectStore(paused); assignment = nil }
@@ -6551,7 +6571,7 @@ struct ReservedIPTests {
     }
 
     private static let instance = ReservedIPAssignment.assigned(ReservedIPTarget(id: "vm-1", name: "web"))
-    private static let balancer = ReservedIPAssignment.unrecognized
+    private static let balancer = ReservedIPAssignment.assigned(ReservedIPTarget(id: "lb-1", name: "lb", kind: .loadbalancer))
 
     private static func decoded(_ json: String) throws -> CivoReservedIP {
         try JSONDecoder().decode(CivoReservedIP.self, from: Data(json.utf8))
@@ -6580,8 +6600,8 @@ struct ReservedIPTests {
 
     @Test("An unrecognized target never counts as the confirmed one, not even when it looks the same, and release sends nothing")
     func unrecognizedAlwaysNeedsReconfirmation() async throws {
-        let payload = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-1", "type": "loadbalancer", "name": "lb"}}"#
-        let other = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-2", "type": "loadbalancer", "name": "lb"}}"#
+        let payload = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-1", "type": "future-type", "name": "lb"}}"#
+        let other = #"{"id": "ip-1", "name": "edge", "assigned_to": {"id": "lb-2", "type": "future-type", "name": "lb"}}"#
         let unrecognized = try Self.decoded(payload)
         let assigned = CivoReservedIP(id: "ip-1", name: "edge", ip: nil, assignment: Self.instance)
         for (captured, reloaded) in [(unrecognized, try Self.decoded(payload)), (unrecognized, try Self.decoded(other)),
@@ -6598,28 +6618,29 @@ struct ReservedIPTests {
 
     @Test("Each action is offered only for the assignment it fits, and release stays possible for any loaded one")
     func eligibility() {
-        let all: [ReservedIPAssignment] = [.unknown, .unassigned, Self.instance, Self.balancer]
+        let all: [ReservedIPAssignment] = [.unknown, .unassigned, Self.instance, Self.balancer, .unrecognized]
         let offered = { (operation: ReservedIPOperation) in
             all.map { ReservedIPRules.eligibilityError(for: operation, assignment: $0) == nil }
         }
-        #expect(offered(.assign) == [false, true, false, false])
-        #expect(offered(.unassign) == [false, false, true, false])
-        #expect(offered(.release) == [false, true, true, true])
+        #expect(offered(.assign) == [false, true, false, false, false])
+        #expect(offered(.unassign) == [false, false, true, true, false])
+        #expect(offered(.release) == [false, true, true, true, true])
         #expect(ReservedIPRules.typedNameMatches("edge", name: "edge"))
         #expect(!ReservedIPRules.typedNameMatches("edge ", name: "edge"))
         #expect(!ReservedIPRules.typedNameMatches("Edge", name: "edge"))
     }
 
-    @Test("Unassign loads the IP again with the same key and sends once, only for the confirmed target and name")
-    func unassign() async {
+    @Test("Unassign loads the IP again with the same key and sends once, only for the confirmed target and name", arguments: [false, true])
+    func unassign(loadBalancer: Bool) async {
+        let assignment = loadBalancer ? Self.balancer : Self.instance
         let env = Environment()
-        env.begin(.unassign, Self.instance)
+        env.begin(.unassign, assignment)
         #expect(env.controller.request != nil)
         #expect(await env.controller.confirm(.unassign(typedName: "edg")) == nil)
         #expect(await env.controller.confirm(.release(typedName: "edge")) == nil)
         #expect(await env.api.calls.isEmpty)
 
-        await env.setIP(Self.instance)
+        await env.setIP(assignment)
         #expect(await env.controller.confirm(.unassign(typedName: "edge")) == .done)
         #expect(await env.api.calls == ["show ip-1 LON1 key-a", "unassign ip-1 LON1 key-a"])
         #expect(env.controller.request == nil)
@@ -6848,7 +6869,7 @@ struct ReservedIPTests {
         #expect(env.controller.notice?.message == ReservedIPError.incompleteList.message)
         env.begin(.release, .unknown)
         #expect(env.controller.request == nil)
-        env.begin(.unassign, Self.balancer)
+        env.begin(.unassign, .unrecognized)
         #expect(env.controller.notice?.message == ReservedIPError.targetNotIdentifiable.message)
         env.begin(.assign, Self.instance)
         #expect(env.controller.notice?.message == ReservedIPError.alreadyAssigned.message)

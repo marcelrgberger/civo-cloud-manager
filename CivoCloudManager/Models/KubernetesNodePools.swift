@@ -22,14 +22,17 @@ struct CivoNodePoolSpec: Equatable, Sendable {
     }
 
     /// The pool as Civo reported it, nil while its size or node count is unknown, since it could not be sent unchanged.
-    init?(_ pool: CivoNodePool) {
+    init?(_ pool: CivoNodePool, requested: CivoNodePool? = nil) {
         guard let size = pool.size, !size.isEmpty, let count = pool.count else { return nil }
         id = pool.id
         self.size = size
         self.count = count
-        labels = pool.labels
-        taints = pool.taints
-        publicIPNodePool = pool.publicIPNodePool
+        // Civo can omit applied metadata from `pools` while retaining it in `required_pools`.
+        // Missing fields use the matching declaration; explicit empty values remain meaningful.
+        let declared = requested?.id == pool.id ? requested : nil
+        labels = pool.labels ?? declared?.labels
+        taints = pool.taints ?? declared?.taints
+        publicIPNodePool = pool.publicIPNodePool ?? declared?.publicIPNodePool
     }
 
     /// The pool fields of Civo's Go client `civogo`. Labels, taints and public IPs are sent as Civo reported them,
@@ -285,7 +288,7 @@ enum KubernetesNodePoolPlan {
         let reported = cluster.pools ?? []
         guard Set(required.map(\.id)) == Set(reported.map(\.id)) else { return true }
         return required.contains { wanted in
-            !reported.contains { $0.id == wanted.id && isSameRequest($0, wanted) }
+            !reported.contains { $0.id == wanted.id && isSameRequest(observed: $0, requested: wanted) }
         }
     }
 
@@ -294,7 +297,7 @@ enum KubernetesNodePoolPlan {
         guard let pools = cluster.pools, !pools.isEmpty else { return .failure(.poolListUnavailable) }
         var specs: [CivoNodePoolSpec] = []
         for pool in pools {
-            guard let spec = CivoNodePoolSpec(pool) else { return .failure(.poolStateUnknown(pool.id)) }
+            guard let spec = CivoNodePoolSpec(pool, requested: cluster.requiredPools?.first(where: { $0.id == pool.id })) else { return .failure(.poolStateUnknown(pool.id)) }
             specs.append(spec)
         }
         return .success(specs)
@@ -314,12 +317,13 @@ enum KubernetesNodePoolPlan {
         }
     }
 
-    /// Compares every field a pool is sent with; an absent field means Civo's default.
-    private static func isSameRequest(_ pool: CivoNodePool, _ other: CivoNodePool) -> Bool {
+    /// Missing observed metadata is unknown, not evidence that the declaration is still pending.
+    /// Explicit values (including empty maps/arrays) are compared against the requested state.
+    private static func isSameRequest(observed pool: CivoNodePool, requested other: CivoNodePool) -> Bool {
         pool.size == other.size && pool.count == other.count
-            && (pool.labels ?? [:]) == (other.labels ?? [:])
-            && (pool.taints ?? []) == (other.taints ?? [])
-            && (pool.publicIPNodePool ?? false) == (other.publicIPNodePool ?? false)
+            && (pool.labels ?? other.labels ?? [:]) == (other.labels ?? [:])
+            && (pool.taints ?? other.taints ?? []) == (other.taints ?? [])
+            && (pool.publicIPNodePool ?? other.publicIPNodePool ?? false) == (other.publicIPNodePool ?? false)
     }
 
     private static func isUnchanged(_ pool: CivoNodePoolSpec, since shownPools: [CivoNodePoolSpec]) -> Bool {

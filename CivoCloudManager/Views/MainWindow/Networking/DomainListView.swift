@@ -13,6 +13,24 @@ struct DomainRecordsSection: View {
 
     var body: some View {
         Group {
+            if domain.verified == true {
+                Label("Ownership verified", systemImage: "checkmark.shield")
+                    .foregroundStyle(.secondary)
+            } else if let recordName = domain.verificationRecordName,
+                      let recordValue = domain.verificationRecordValue,
+                      !recordName.isEmpty, !recordValue.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Publish this TXT record with your current DNS provider to verify ownership.")
+                    LabeledContent("TXT name") { Text(recordName).textSelection(.enabled) }
+                    LabeledContent("TXT value") { Text(recordValue).textSelection(.enabled) }
+                    Button("Verify Ownership") {
+                        Task { await vm.verifyDomain(domain) }
+                    }
+                    .disabled(vm.verifyingDomainId != nil)
+                    if vm.verifyingDomainId == domain.id { ProgressView().controlSize(.small) }
+                }
+                .font(.caption)
+            }
             if isLoadingRecords {
                 ProgressView()
                     .controlSize(.small)

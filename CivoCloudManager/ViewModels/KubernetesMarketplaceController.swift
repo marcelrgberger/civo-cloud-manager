@@ -70,8 +70,9 @@ final class KubernetesMarketplaceController {
 
     /// Creates the cluster with the chosen applications. The account and region are read once, the choices are
     /// checked against them, and the request is sent to exactly that account and region.
-    func createCluster(_ body: sending [String: Any]) async throws {
+    func createCluster(_ body: sending [String: Any], expectedContext: MarketplaceContext? = nil) async throws {
         let target = Target(apiKey: apiKey(), region: region())
+        if let expectedContext, expectedContext != target.context { throw MarketplaceSelectionError.contextChanged }
         var body = body
         if let applications = try state.applicationsField(in: target.context) {
             body["applications"] = applications
