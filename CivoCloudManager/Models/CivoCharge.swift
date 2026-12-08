@@ -62,8 +62,29 @@ struct CivoCharge: Codable, Identifiable, Sendable {
     /// Hours in the estimated month used for every monthly cost shown.
     static let hoursPerMonth = 730.0
 
+    /// Decimal places an hourly rate is shown with.
+    static let hourlyPriceFractionDigits = 4
     /// One locale-correct USD format for hourly rates, so a size card and a cost estimate show a price alike.
-    static let hourlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2...4))
+    /// Rounds like `displayedHourlyRate(_:)`, so a value computed from shown rates matches what is shown.
+    static let hourlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD")
+        .precision(.fractionLength(2...hourlyPriceFractionDigits))
+        .rounded(rule: .toNearestOrAwayFromZero)
+
+    /// The decimal value a `Double` stands for, from its shortest decimal representation.
+    static func decimal(_ value: Double) -> Decimal {
+        Decimal(string: "\(value)", locale: Locale(identifier: "en_US_POSIX")) ?? Decimal(value)
+    }
+
+    /// An hourly rate rounded to the decimals it is shown with.
+    /// Rounds in `Decimal` from the shortest decimal representation of the value, so a boundary such as
+    /// 0.00015 rounds to 0.0002 exactly as the currency format shows it (in binary `Double` it is
+    /// 0.00014999…, and multiplying by 10,000 would round it down to 0.0001).
+    static func displayedHourlyRate(_ rate: Double) -> Double {
+        var value = decimal(rate)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &value, hourlyPriceFractionDigits, .plain)
+        return Double("\(rounded)") ?? NSDecimalNumber(decimal: rounded).doubleValue
+    }
     /// Whole dollars, for a rough monthly figure.
     static let monthlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(0))
     /// Dollars and cents, for the spent and projected costs in the cost view.

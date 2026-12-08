@@ -166,7 +166,7 @@ struct CostDashboardView: View {
         GroupBox {
             HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Estimated (\(period.title))")
+                    Text(period.estimateTitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text(totalCost, format: CivoCharge.costFormat)
@@ -175,7 +175,7 @@ struct CostDashboardView: View {
                 if period == .currentMonth {
                     Divider().frame(height: 40)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Projected (full month)")
+                        Text("Projected for the full month")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Text(verbatim: "~" + projectedMonthlyCost.formatted(CivoCharge.costFormat))

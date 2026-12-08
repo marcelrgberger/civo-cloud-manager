@@ -435,7 +435,7 @@ struct InstanceDetailView: View {
         VStack(spacing: 16) {
             Text("Resize Instance")
                 .font(.title2.bold())
-            Text("Select a new size. Instance will be rebooted.")
+            Text("Select a new size. The instance will restart.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -450,7 +450,7 @@ struct InstanceDetailView: View {
                 Button("Cancel") { vm.cancelConfirmation() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Resize...") { confirmingResize = true }
+                Button("Resize…") { confirmingResize = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(selectedResizeSize == nil)
                     .keyboardShortcut(.defaultAction)
@@ -537,18 +537,37 @@ struct InstanceDetailView: View {
     }
 
     private func resizeCostRow(_ estimate: ResizeCostEstimate) -> some View {
-        let rate = CivoCharge.hourlyPriceFormat
-        let hourly = rate.sign(strategy: .always())
-        let monthly = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2)).sign(strategy: .always())
+        let text = resizeCostText(estimate)
         return Label {
-            Text("Estimate: \(estimate.currentHourly.formatted(rate)) to \(estimate.newHourly.formatted(rate)) per hour, a change of \(estimate.hourlyDifference.formatted(hourly)) per hour and \(estimate.monthlyDifference.formatted(monthly)) per month (730 hours)")
+            Text(text.visible)
         } icon: {
             Image(systemName: "dollarsign.circle")
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(text.spoken))
         .accessibilityIdentifier(AccessibilityID.resizeCostEstimate)
+    }
+
+    /// The shown text uses "/hr" and "/month"; VoiceOver gets the same figures in words.
+    private func resizeCostText(_ estimate: ResizeCostEstimate) -> (visible: String, spoken: String) {
+        let hourlyFormat = CivoCharge.hourlyPriceFormat.sign(strategy: .always())
+        let monthlyFormat = CivoCharge.costFormat.sign(strategy: .always())
+        let hourly = estimate.hourlyDifference.formatted(hourlyFormat)
+        let monthly = estimate.monthlyDifference.formatted(monthlyFormat)
+        switch estimate.direction {
+        case .increase:
+            return (String(localized: "Estimated increase: \(hourly)/hr, about \(monthly)/month (730 hours)"),
+                    String(localized: "Estimated increase: \(hourly) per hour, about \(monthly) per month, based on 730 hours"))
+        case .decrease:
+            return (String(localized: "Estimated change: \(hourly)/hr, about \(monthly)/month (730 hours)"),
+                    String(localized: "Estimated change: \(hourly) per hour, about \(monthly) per month, based on 730 hours"))
+        case .unchanged:
+            let text = String(localized: "No change in the estimated cost")
+            return (text, text)
+        }
     }
 
     private func passwordRow(_ password: String) -> some View {

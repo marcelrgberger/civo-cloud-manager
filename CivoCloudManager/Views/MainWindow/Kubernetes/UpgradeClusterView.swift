@@ -60,7 +60,7 @@ struct UpgradeClusterView: View {
                 Button("Cancel") { controller.cancel() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Upgrade...") { isConfirming = true }
+                Button("Upgrade…") { isConfirming = true }
                     .disabled(selected == nil || controller.isSending || controller.isLoadingVersions)
             }
         }

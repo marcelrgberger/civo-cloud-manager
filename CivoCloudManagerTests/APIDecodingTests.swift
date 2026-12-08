@@ -3167,12 +3167,62 @@ struct InstanceResizeTests {
         let rates = ["instance-g3.medium": 0.029762, "instance-g3.large": 0.059524, "instance-g4s.medium": 0]
         let current = CivoCharge.hourlyRate(forSize: "g3.medium", in: rates)
         let estimate = try #require(ResizeCostEstimate(currentHourly: current, newHourly: CivoCharge.hourlyRate(forSize: "g3.large", in: rates)))
-        #expect(abs(estimate.hourlyDifference - 0.029762) < 0.000001)
-        #expect(abs(estimate.monthlyDifference - 21.72626) < 0.0001)
+        // Shown as $0.0298 and $0.0595, so the change is $0.0297 although the exact rates differ by $0.029762.
+        #expect(abs(estimate.hourlyDifference - 0.0297) < 1e-12)
+        #expect(abs(estimate.monthlyDifference - 21.681) < 1e-9)
+        #expect(estimate.direction == .increase)
 
         #expect(CivoCharge.hourlyRate(forSize: "g4s.medium", in: rates) == nil)
         #expect(ResizeCostEstimate(currentHourly: current, newHourly: CivoCharge.hourlyRate(forSize: "g4s.medium", in: rates)) == nil)
         #expect(ResizeCostEstimate(currentHourly: nil, newHourly: 0.059524) == nil)
+    }
+
+    @Test("Shown new rate minus shown current rate equals the shown change, in either direction")
+    func costEstimateMatchesShownRates() throws {
+        let locale = Locale(identifier: "en_US")
+        let rate = CivoCharge.hourlyPriceFormat.locale(locale)
+        let change = rate.sign(strategy: .always())
+        // The current rate of the store screenshot was 0.02975…, shown as $0.0298.
+        let pairs: [(current: Double, new: Double, shown: String, direction: ResizeCostEstimate.Direction)] = [
+            (0.029751, 0.059524, "+$0.0297", .increase),
+            (0.010449, 0.020351, "+$0.01", .increase),
+            (0.059524, 0.029762, "-$0.0297", .decrease),
+            (0.029762, 0.02976, "$0.00", .unchanged),
+        ]
+        for pair in pairs {
+            let estimate = try #require(ResizeCostEstimate(currentHourly: pair.current, newHourly: pair.new))
+            let shownCurrent = try Decimal(estimate.currentHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownNew = try Decimal(estimate.newHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownChange = try Decimal(estimate.hourlyDifference.formatted(rate), format: .currency(code: "USD").locale(locale))
+            #expect(shownNew - shownCurrent == shownChange, "\(pair)")
+            #expect(estimate.direction == pair.direction, "\(pair)")
+            if pair.direction != .unchanged {
+                #expect(estimate.hourlyDifference.formatted(change) == pair.shown, "\(pair)")
+            }
+        }
+    }
+
+    @Test("Half-way boundaries round like the currency format, in both directions and both locales",
+          arguments: ["en_US", "de_DE"])
+    func costEstimateRoundingBoundaries(localeIdentifier: String) throws {
+        let locale = Locale(identifier: localeIdentifier)
+        let rate = CivoCharge.hourlyPriceFormat.locale(locale)
+        let pairs: [(current: Double, new: Double)] = [
+            (0.00015, 0.0003),
+            (0.0003, 0.00015),
+            (0.00015, 0.00015),
+            (0.00025, 0.00045),
+            (0.02975, 0.0595),
+        ]
+        for pair in pairs {
+            let estimate = try #require(ResizeCostEstimate(currentHourly: pair.current, newHourly: pair.new))
+            let shownCurrent = try Decimal(estimate.currentHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownNew = try Decimal(estimate.newHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownChange = try Decimal(estimate.hourlyDifference.formatted(rate), format: .currency(code: "USD").locale(locale))
+            #expect(shownNew - shownCurrent == shownChange, "\(pair) \(localeIdentifier)")
+            #expect(CivoCharge.decimal(estimate.hourlyDifference) == shownChange, "\(pair) \(localeIdentifier)")
+        }
+        #expect(CivoCharge.displayedHourlyRate(0.00015) == 0.0002)
     }
 
     /// Regression for the empty picker of 2026-11-22: the sheet showed only the sizes the Create form had loaded,

@@ -82,6 +82,26 @@ struct ResizeCostEstimate: Equatable {
         self.newHourly = newHourly
     }
 
-    var hourlyDifference: Double { newHourly - currentHourly }
+    enum Direction: Equatable {
+        case increase, decrease, unchanged
+    }
+
+    /// The change between the rates as shown, so the shown new rate minus the shown current rate equals the
+    /// shown change (e.g. $0.0595 − $0.0298 = $0.0297, even when the exact rates differ by $0.029762).
+    var hourlyDifference: Double {
+        // Subtract in Decimal: binary subtraction of two 4-decimal Doubles can give 0.00019…9 for 0.0002.
+        let new = CivoCharge.decimal(CivoCharge.displayedHourlyRate(newHourly))
+        let current = CivoCharge.decimal(CivoCharge.displayedHourlyRate(currentHourly))
+        // Back to Double through the decimal text, so the result is the Double closest to the exact value.
+        return Double("\(new - current)") ?? NSDecimalNumber(decimal: new - current).doubleValue
+    }
+
+    /// From the shown hourly change, so both figures of the estimate agree.
     var monthlyDifference: Double { hourlyDifference * CivoCharge.hoursPerMonth }
+
+    var direction: Direction {
+        if hourlyDifference > 0 { return .increase }
+        if hourlyDifference < 0 { return .decrease }
+        return .unchanged
+    }
 }
