@@ -107,7 +107,7 @@ struct MainWindowView: View {
     @State private var showSearch = false
     @State private var showExport = false
     @State private var dashboardVM = DashboardViewModel()
-    @State private var kubernetesVM = KubernetesViewModel()
+    let kubernetesVM: KubernetesViewModel
     @State private var databaseVM = DatabaseViewModel()
     @State private var networkVM = NetworkViewModel()
     @State private var volumeVM = VolumeViewModel()
@@ -178,8 +178,13 @@ struct MainWindowView: View {
         .navigationTitle("")
         .frame(minWidth: 900, minHeight: 600)
         .demoCaptureSupport()
+        .onDisappear {
+            if kubernetesVM.selectedCluster != nil {
+                Task { await kubernetesVM.disconnectFromCluster() }
+            }
+        }
         .onChange(of: selection) { oldValue, newValue in
-            if oldValue == .clusters && newValue != .clusters && kubernetesVM.isK8sConnected {
+            if oldValue == .clusters && newValue != .clusters && (kubernetesVM.isK8sConnected || kubernetesVM.podBrowsingConnected) {
                 Task { await kubernetesVM.disconnectFromCluster() }
             }
         }

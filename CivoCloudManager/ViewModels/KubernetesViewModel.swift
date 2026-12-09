@@ -35,8 +35,16 @@ final class KubernetesViewModel {
     var k8sNodes: [K8sNode] = []
     var selectedNode: K8sNode?
     var nodePods: [K8sPod] = []
-    var podLog: String?
-    var selectedPod: K8sPod?
+    var selectedPod: PodTarget?
+    var servicesExpanded = false
+    var expandedServiceIDs: Set<String> = []
+    private(set) var servicePods: [K8sPod]?
+    private(set) var podListFailure: PodReadFailure?
+    private(set) var serviceListFailure: PodReadFailure?
+    private(set) var servicesLoaded = false
+    private var serviceLoadID = UUID()
+    private var podLoadID = UUID()
+    private var podRead: ((_ path: String, _ accept: String) async throws -> Data)?
     var isLoadingK8s = false
     var k8sError: String?
     var isK8sConnected = false
@@ -249,6 +257,14 @@ final class KubernetesViewModel {
             selectedClient = client
             selectedClusterRegion = client.region
             selectedClusterAccount = client.account
+            #if DEBUG
+            if DemoMode.isActive, podRead == nil {
+                services = try DemoPodBrowser.services
+                servicePods = try DemoPodBrowser.pods
+                servicesLoaded = true
+                podRead = DemoPodBrowser.read
+            }
+            #endif
             upgrades.clusterDidLoad(cluster, region: client.region, account: client.account)
             nodeReplacements.clusterDidLoad(cluster, region: client.region, account: client.account)
             nodePools.clusterDidLoad(cluster, region: client.region, account: client.account)
@@ -266,9 +282,10 @@ final class KubernetesViewModel {
     // MARK: - K8s API (via kubeconfig + auto-firewall)
 
     func connectToCluster(_ clusterId: String) async {
-        guard selectedCluster?.id == clusterId, let scoped = selectedClient, isCurrent(scoped) else { return }
+        guard !DemoMode.isActive, selectedCluster?.id == clusterId, let scoped = selectedClient, isCurrent(scoped) else { return }
         connectionID = UUID()
         let id = connectionID
+        resetPodBrowsing()
         k8sClient?.invalidate()
         k8sClient = nil
         isK8sConnected = false
@@ -303,6 +320,7 @@ final class KubernetesViewModel {
             }
             k8sNodes = nodes.items
             isK8sConnected = true
+            podRead = client.readPodResource
             await loadClusterData()
         } catch {
             if connectionID == id {
@@ -328,8 +346,7 @@ final class KubernetesViewModel {
         k8sNodes = []
         selectedNode = nil
         nodePods = []
-        podLog = nil
-        selectedPod = nil
+        resetPodBrowsing()
         clusterMetrics = nil
         nodeMetrics = []
         events = []
@@ -337,7 +354,6 @@ final class KubernetesViewModel {
         daemonSets = []
         statefulSets = []
         cronJobs = []
-        services = []
         ingresses = []
         namespaces = []
         pvcs = []
@@ -575,12 +591,20 @@ final class KubernetesViewModel {
 
     private func loadNetworking(_ client: KubernetesAPIClient) async {
         guard isCurrent(client) else { return }
+        let id = UUID()
+        serviceLoadID = id
         do {
             let result = try await client.listServices().items
-            guard isCurrent(client) else { return }
-            services = result
+            guard serviceLoadID == id, isCurrent(client), !Task.isCancelled else { return }
+            services = result.sorted { ($0.namespace, $0.name) < ($1.namespace, $1.name) }
+            expandedServiceIDs.formIntersection(result.map(\.id))
+            serviceListFailure = nil
+            servicesLoaded = true
+        } catch {
+            guard serviceLoadID == id, isCurrent(client), let failure = PodReadFailure.from(error) else { return }
+            services = []
+            serviceListFailure = failure
         }
-        catch { Log.error("Services: \(error.localizedDescription)") }
         do {
             let result = try await client.listIngresses().items
             guard isCurrent(client) else { return }
@@ -763,9 +787,13 @@ final class KubernetesViewModel {
 
     private func checkPodRestarts(_ client: KubernetesAPIClient) async {
         guard isCurrent(client) else { return }
+        let id = UUID()
+        podLoadID = id
         do {
             let allPods = try await client.listPods()
-            guard isCurrent(client) else { return }
+            guard podLoadID == id, isCurrent(client), !Task.isCancelled else { return }
+            servicePods = allPods.items
+            podListFailure = nil
             var newCounts: [String: Int] = [:]
 
             for pod in allPods.items {
@@ -787,7 +815,9 @@ final class KubernetesViewModel {
             previousRestartCounts = newCounts
             if !initialLoadComplete { initialLoadComplete = true }
         } catch {
-            Log.error("Check pod restarts failed: \(error.localizedDescription)")
+            guard podLoadID == id, isCurrent(client), let failure = PodReadFailure.from(error) else { return }
+            servicePods = nil
+            podListFailure = failure
         }
     }
 
@@ -807,20 +837,33 @@ final class KubernetesViewModel {
         }
     }
 
-    func loadPodLog(namespace: String, pod: String) async {
-        guard let client = k8sClient, isCurrent(client) else { return }
-        isLoadingK8s = true
-        k8sError = nil
-        defer { isLoadingK8s = false }
+    var podBrowsingConnected: Bool { podRead != nil }
 
-        do {
-            let result = try await client.getPodLogs(namespace: namespace, pod: pod)
-            guard isCurrent(client) else { return }
-            podLog = result
-        } catch {
-            guard isCurrent(client) else { return }
-            k8sError = CivoAPIError.userMessage(error)
-        }
+    private func resetPodBrowsing() {
+        podRead = nil
+        selectedPod = nil
+        servicePods = nil
+        services = []
+        servicesExpanded = false
+        expandedServiceIDs = []
+        servicesLoaded = false
+        podListFailure = nil
+        serviceListFailure = nil
+    }
+
+    func selectPod(_ pod: K8sPod) {
+        guard let cluster = selectedCluster, podBrowsingConnected else { return }
+        selectedPod = PodTarget(connectionID: connectionID, clusterID: cluster.id, cluster: cluster.name, namespace: pod.metadata.namespace ?? "",
+                                name: pod.metadata.name ?? "", uid: pod.metadata.uid ?? "")
+    }
+
+    func podReader(for target: PodTarget) -> PodReader? {
+        guard let read = podRead, let scope = selectedClient, selectedCluster?.id == target.clusterID,
+              target.connectionID == connectionID, isCurrent(scope) else { return nil }
+        return PodReader(target: target, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.connectionID == target.connectionID && self.selectedCluster?.id == target.clusterID && self.isCurrent(scope)
+        }, request: read)
     }
 
     func saveKubeconfig(_ clusterId: String) async -> String? {
