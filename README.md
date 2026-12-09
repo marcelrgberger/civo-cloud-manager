@@ -24,6 +24,8 @@ Deletion dialogs require the resource name. Sensitive database and object store 
 
 Load balancer create and edit follow https://www.civo.com/api/vpc ("VPC Load Balancers"); backends are sent as part of the load balancer, there are no backend endpoints. A create form and an edit are bound to the account and region they were opened with, and Full Access, account and region are checked again when Create or Save is pressed. Create sends one request per confirmation and never repeats it; an unclear answer is shown as "may have been created" until dismissed. An edit loads the load balancer again before saving, refuses a removed one instead of recreating it, asks again when it changed elsewhere, and reads it back afterwards: only a matching answer counts as saved, a difference is reported and never corrected or sent again. Editing is offered only when Civo reports `cluster_id` empty in the documented answer form. Civo's Kubernetes cloud controller sets `cluster_id` on every load balancer it creates and finds its own load balancers by it (civo/civo-cloud-controller-manager), so a load balancer with a `cluster_id` is shown read-only with a pointer to its Kubernetes Service, and one whose answer lacks the field or uses the older `Backends` string form is shown read-only too. Civo documents the update's `backends` only as "an array of backend objects to update", which does not settle whether an omitted backend is removed, so an edit sends every existing backend unchanged plus the added ones and does not offer removing or changing existing backends. A concurrent change between the reload and the update is not detected before the read back. TLS certificates are not managed.
 
+API Health displays all 28 Civo read checks immediately, with stable endpoint names and paths, live progress, and elapsed milliseconds for each request plus response validation. Failed, skipped and regionally unsupported checks remain distinct; checks without a request show no duration. Stop cancels the run, and changing account or region starts a fresh scoped run. Detail checks sample one available resource. This overview does not run writes, S3 operations or direct Kubernetes connections; direct cluster access remains in the Kubernetes detail view.
+
 ## Build and first launch
 
 The native Xcode project is authoritative for the app bundle, resources and target membership.
@@ -258,7 +260,7 @@ classDiagram
         +invalidate()
         +listNodes()
         +listPods(nodeName)
-        +getPodLogs(namespace, pod)
+        +readPodResource(path, kind)
     }
     class K8sSessionDelegate {
         -KubernetesAPIClient client
@@ -298,6 +300,12 @@ flowchart TD
 ```
 
 The trust evaluation checks the server certificate chain, host and validity period. Missing trust, a wrong host, an unrelated CA or an expired leaf certificate cannot take the accept path. A weak delegate proxy avoids a session/client retain cycle; invalidation cancels outstanding requests.
+
+In **Kubernetes → cluster → Networking → Services**, expand a Service to see Pods in its namespace matching every selector label. These matches do not establish EndpointSlice membership or readiness. ExternalName and selectorless Services explain why they have no Pod list. Selecting a Pod here or from its Node opens the same detail view with container state, previous termination, conditions, labels, annotation keys and Pod UID-scoped events. Annotation values can contain applied manifests and are omitted.
+
+The embedded **Container Logs** pane and **Open Logs in Window** each read one selected ordinary or init container. Choose 100, 500 or 1000 lines, timestamps or the previous container instance when available. Polling replaces the bounded snapshot every three seconds after a read completes. The pane retains the newest 256 KiB and marks truncated snapshots. Pause and resume polling, refresh manually, search the current buffer, select text or turn off auto-scroll. Each window stays bound to its original cluster connection and Pod UID. A disconnect or account/region change ends that session. The view needs read permission on Pods, Pod logs and, for related events, namespace Events. Kubernetes documents the [Pod log parameters](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/) and [Event field selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/).
+
+For an offline walkthrough, use the Debug demo launch argument `-CCMDemoData`, open a cluster, expand **Services → checkout** and select a Pod. Its `web`, `proxy` and `prepare` containers have distinct fixture logs.
 
 The command-execution feature creates a temporary Kubernetes Job and reads its logs; it is not an interactive exec session in an existing pod.
 

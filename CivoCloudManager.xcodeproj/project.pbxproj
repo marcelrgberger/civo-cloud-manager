@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		92C899A30B9E4C19B519CCBC /* StorageAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */; };
+		E544E9706CD7460E85D81345 /* ServicePodTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D0FA30FDA9D494F94D37773 /* ServicePodTests.swift */; };
 		6E7E872D5BD54DD7A6816104 /* APIAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46212BA43B5140D0A647BE50 /* APIAuditTests.swift */; };
 		00304EDB3598C20A720568FA /* DemoModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8BAA2709F55A015660E669 /* DemoModeTests.swift */; };
 		0048C6314F5EE8F79C349F21 /* KubeconfigParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22ABFE0D58271BEF1C782B6 /* KubeconfigParser.swift */; };
@@ -70,6 +71,7 @@
 		4DB17DCC7D2CBF8F9B39921A /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88481839AA22E9CED63C5D51 /* OnboardingView.swift */; };
 		4E8CDE3EFCFA23ACB58217D9 /* CreateDNSRecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A04686E2FC426D2C4B8A75 /* CreateDNSRecordView.swift */; };
 		50405F446AC33DA87C55A96D /* K8sPodListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9208F7C3043B470D09B6E5F2 /* K8sPodListView.swift */; };
+		B56B3785B7844A7B9C599D47 /* K8sPodDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F007847EBB3842E8A83274F2 /* K8sPodDetailView.swift */; };
 		512623E040E484F055DE63AC /* QuotaGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B01D46854B56A4823DA0330 /* QuotaGauge.swift */; };
 		513524E90019F237FA4614DC /* S3Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C7E5EDF83B18061721A8368 /* S3Client.swift */; };
 		548833FEB722C3B9F7FE72CF /* VolumeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B062260472FCFDFF253E9F /* VolumeViewModel.swift */; };
@@ -117,6 +119,7 @@
 		7F9DA8BCE0824BFB59A51683 /* CivoQuota.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE84E4DD07E304399A5562A3 /* CivoQuota.swift */; };
 		7FC63DE8F731FF8F6B94F08C /* InstanceCredentialVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE14C6D32A757EE3BABE043 /* InstanceCredentialVault.swift */; };
 		7FEC86C8EA929C8AD1D4401A /* K8sPod.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B5D4692DA28F2E46B9EA19 /* K8sPod.swift */; };
+		2AFF159B5F1646379AAAFF6D /* PodLogTail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 730A2995D6C443FF807556AB /* PodLogTail.swift */; };
 		81225037F5B1D1E36B35DDD8 /* DashboardViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CD1B523085B1FE88F1390E7 /* DashboardViewModel.swift */; };
 		827BF0CFC34CB7D5CA8417BD /* FirewallListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9076D7FD4A8D5253BDED5CD /* FirewallListView.swift */; };
 		8329080CBAC20C99388925D8 /* InstanceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF44F5E3DEF4B58AF3241C8A /* InstanceDetailView.swift */; };
@@ -139,6 +142,7 @@
 		9CC40A13E99804123BFAFFC3 /* CivoAccessLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33F386D8A57C822AE215281 /* CivoAccessLabel.swift */; };
 		9E953B01155C3E5BDB427123 /* ExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECBA6FF0E44C565460FE7EC0 /* ExportView.swift */; };
 		9E96AAFD3703722C2DBCAE5E /* KubernetesViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 356D95AD09E1E50978D20D5C /* KubernetesViewModel.swift */; };
+		2DFB9FC0FB7E437DA5481371 /* PodReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 641BA73F636641FFA16A02F5 /* PodReader.swift */; };
 		A0F4E426FF1D7B3A27BB7796 /* RegionViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08EA781C6BA65D4C87E30D2A /* RegionViewModel.swift */; };
 		A1AAC0F11E0A4D2C8B9F0003 /* SupportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1AAC0F11E0A4D2C8B9F0004 /* SupportView.swift */; };
 		A2A4F5350240F0936399A783 /* CivoDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19D85BF2203CFAB31EC1772C /* CivoDomain.swift */; };
@@ -155,6 +159,7 @@
 		AFC0ECE2CD7BBEDDBF99B74A /* CivoObjectStoreCredential.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A4FC9558B135D603AC2BB25 /* CivoObjectStoreCredential.swift */; };
 		B0D00784851F20F1FDAEFC13 /* CivoObjectStoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB215CC1AD313B8729ED3E16 /* CivoObjectStoreService.swift */; };
 		B2730DAC5DBC81292F52EC8A /* DemoRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D53995032CF050B32F5C67C /* DemoRouter.swift */; };
+		704BCA37124F46D1A004DA01 /* DemoPodBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = E215EED3FE3741ACA1B55AD6 /* DemoPodBrowser.swift */; };
 		B60C62798B450D852A9DA6BF /* SuccessOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECCC382DD128691627D9B04 /* SuccessOverlay.swift */; };
 		B7E98BF22C98E6CD637204F2 /* LoadBalancerFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB96A59057CCADE5302FC5F1 /* LoadBalancerFailure.swift */; };
 		B8E523E4D740B9D2E71F35B1 /* RegionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F45EDC4E0AD6ACB0769F05AE /* RegionListView.swift */; };
@@ -239,6 +244,7 @@
 
 /* Begin PBXFileReference section */
 		287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageAuditTests.swift; sourceTree = "<group>"; };
+		6D0FA30FDA9D494F94D37773 /* ServicePodTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServicePodTests.swift; sourceTree = "<group>"; };
 		46212BA43B5140D0A647BE50 /* APIAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIAuditTests.swift; sourceTree = "<group>"; };
 		00892F556E339C6DA8722EB4 /* CivoSSHKeyService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CivoSSHKeyService.swift; sourceTree = "<group>"; };
 		00CD9DB9A03A109233D41DBD /* fr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -301,6 +307,7 @@
 		2C13645C38DACFF711738E83 /* CreateInstanceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CreateInstanceView.swift; sourceTree = "<group>"; };
 		2C7E5EDF83B18061721A8368 /* S3Client.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = S3Client.swift; sourceTree = "<group>"; };
 		2D53995032CF050B32F5C67C /* DemoRouter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DemoRouter.swift; sourceTree = "<group>"; };
+		E215EED3FE3741ACA1B55AD6 /* DemoPodBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DemoPodBrowser.swift; sourceTree = "<group>"; };
 		2DAF7F61FEDA1701B118903F /* InstancePowerConfirmation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InstancePowerConfirmation.swift; sourceTree = "<group>"; };
 		2E3F800DB4559087DDA1A05F /* CivoAPIClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CivoAPIClient.swift; sourceTree = "<group>"; };
 		2E711DDE54B48DBE6F12D4A6 /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -313,6 +320,7 @@
 		34228836FA210F83353A8189 /* ReserveIPView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReserveIPView.swift; sourceTree = "<group>"; };
 		34E6D627F0D1630A8344623C /* ko */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = ko; path = ko.lproj/TermsOfService.md; sourceTree = "<group>"; };
 		356D95AD09E1E50978D20D5C /* KubernetesViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KubernetesViewModel.swift; sourceTree = "<group>"; };
+		641BA73F636641FFA16A02F5 /* PodReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PodReader.swift; sourceTree = "<group>"; };
 		371F72DDF5C28CE579789154 /* PodLogView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PodLogView.swift; sourceTree = "<group>"; };
 		385A5AEFCBB0529144D112AA /* APIDecodingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = APIDecodingTests.swift; sourceTree = "<group>"; };
 		38EEAFDD8DD997EC1FBA6D2A /* tr */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = tr; path = tr.lproj/TrademarkDisclaimer.md; sourceTree = "<group>"; };
@@ -392,6 +400,7 @@
 		77C3038FA835682932E786F4 /* DemoWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DemoWindow.swift; sourceTree = "<group>"; };
 		78272E8FB0A6CE7852764B12 /* ErrorBanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ErrorBanner.swift; sourceTree = "<group>"; };
 		78B5D4692DA28F2E46B9EA19 /* K8sPod.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = K8sPod.swift; sourceTree = "<group>"; };
+		730A2995D6C443FF807556AB /* PodLogTail.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PodLogTail.swift; sourceTree = "<group>"; };
 		7B08DCACC2364E7AAC7B12D1 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = net.daringfireball.markdown; name = en; path = en.lproj/TrademarkDisclaimer.md; sourceTree = "<group>"; };
 		7BAA3AEA842BEDF44BE85FEC /* ar */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = ar; path = ar.lproj/TermsOfService.md; sourceTree = "<group>"; };
 		7D1B95B09BB745E6AA2616EE /* es */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = net.daringfireball.markdown; name = es; path = es.lproj/PushNotificationConsent.md; sourceTree = "<group>"; };
@@ -421,6 +430,7 @@
 		8D7334B33C94EA256DA23370 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		91D3FE5178B355A3C67F83C3 /* KubernetesMarketplaceController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KubernetesMarketplaceController.swift; sourceTree = "<group>"; };
 		9208F7C3043B470D09B6E5F2 /* K8sPodListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = K8sPodListView.swift; sourceTree = "<group>"; };
+		F007847EBB3842E8A83274F2 /* K8sPodDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = K8sPodDetailView.swift; sourceTree = "<group>"; };
 		92BBFEA5E9AC65A037DCB9F8 /* ko */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = ko; path = ko.lproj/PushNotificationConsent.md; sourceTree = "<group>"; };
 		93A67F276CE2F62C20312CD2 /* CivoInstance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CivoInstance.swift; sourceTree = "<group>"; };
 		94407D39E1C196B6486FC650 /* CivoChargesService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CivoChargesService.swift; sourceTree = "<group>"; };
@@ -734,6 +744,7 @@
 				138A97182DB691A79FC9CA62 /* DemoSandbox.swift */,
 				8B8FEE8C3D3FB6BF2D62438F /* DemoFixtures.swift */,
 				2D53995032CF050B32F5C67C /* DemoRouter.swift */,
+				E215EED3FE3741ACA1B55AD6 /* DemoPodBrowser.swift */,
 				C31AB9C03C6951534403094A /* DemoURLProtocol.swift */,
 				77C3038FA835682932E786F4 /* DemoWindow.swift */,
 				708AB4A4D0F7650523CA5AEB /* DemoKeychain.swift */,
@@ -771,6 +782,7 @@
 				3DE14C6D32A757EE3BABE043 /* InstanceCredentialVault.swift */,
 				0D5CD1DBF5FA4D91B1A7E184 /* CostChargesViewModel.swift */,
 				356D95AD09E1E50978D20D5C /* KubernetesViewModel.swift */,
+				641BA73F636641FFA16A02F5 /* PodReader.swift */,
 				E511458DF1DD312C80A41A11 /* KubernetesUpgradeController.swift */,
 				07020BFB20FC327C0EEACAD8 /* KubernetesNodeRecycleController.swift */,
 				1D6D1D3DA92A8DA3D946A597 /* KubernetesNodePoolController.swift */,
@@ -856,6 +868,7 @@
 				C50E6CD15E3F39C39FE6FAA9 /* EditLabelsView.swift */,
 				65ECBE7F88791326260A0FD0 /* K8sNodeDetailView.swift */,
 				9208F7C3043B470D09B6E5F2 /* K8sPodListView.swift */,
+				F007847EBB3842E8A83274F2 /* K8sPodDetailView.swift */,
 				618697D3D7D82F7D65EDCF86 /* PodExecView.swift */,
 				371F72DDF5C28CE579789154 /* PodLogView.swift */,
 			);
@@ -867,6 +880,7 @@
 			children = (
 				385A5AEFCBB0529144D112AA /* APIDecodingTests.swift */,
 				287B0EB2D9E2440281EF0809 /* StorageAuditTests.swift */,
+				6D0FA30FDA9D494F94D37773 /* ServicePodTests.swift */,
 				46212BA43B5140D0A647BE50 /* APIAuditTests.swift */,
 				1C8BAA2709F55A015660E669 /* DemoModeTests.swift */,
 			);
@@ -915,6 +929,7 @@
 				1BEE043E08E69F46FD825EB1 /* K8sNetworking.swift */,
 				C8164394F2606510AF90B1DC /* K8sNode.swift */,
 				78B5D4692DA28F2E46B9EA19 /* K8sPod.swift */,
+				730A2995D6C443FF807556AB /* PodLogTail.swift */,
 				4052BA575096852699579B5A /* K8sStorage.swift */,
 				D730A1AEFCAFE05E6012ADE3 /* K8sWorkload.swift */,
 				1693AEFF49056D27CAE40A92 /* PausedObjectStore.swift */,
@@ -1175,6 +1190,7 @@
 				2D237032E40313263AB2CF46 /* K8sNetworking.swift in Sources */,
 				88C7C637BF28A53B3619531D /* K8sNode.swift in Sources */,
 				7FEC86C8EA929C8AD1D4401A /* K8sPod.swift in Sources */,
+				2AFF159B5F1646379AAAFF6D /* PodLogTail.swift in Sources */,
 				2B4750363DC0E85118915620 /* K8sStorage.swift in Sources */,
 				E6A6AF911D33CCFEEE0A3AF6 /* K8sWorkload.swift in Sources */,
 				7F7EA0C54266FD4D7D5A4ED1 /* PausedObjectStore.swift in Sources */,
@@ -1216,6 +1232,7 @@
 				7FC63DE8F731FF8F6B94F08C /* InstanceCredentialVault.swift in Sources */,
 				EC16CFB8A23941F881064032 /* CostChargesViewModel.swift in Sources */,
 				9E96AAFD3703722C2DBCAE5E /* KubernetesViewModel.swift in Sources */,
+				2DFB9FC0FB7E437DA5481371 /* PodReader.swift in Sources */,
 				4596246716838307CBC0C691 /* KubernetesUpgradeController.swift in Sources */,
 				EE89F47FCF259F666D2F685C /* KubernetesNodeRecycleController.swift in Sources */,
 				F41D67D65903338122892805 /* KubernetesNodePoolController.swift in Sources */,
@@ -1260,6 +1277,7 @@
 				4778BBCA885824866A8DAFD7 /* EditLabelsView.swift in Sources */,
 				8DE6B49790C0D22A4AE4B088 /* K8sNodeDetailView.swift in Sources */,
 				50405F446AC33DA87C55A96D /* K8sPodListView.swift in Sources */,
+				B56B3785B7844A7B9C599D47 /* K8sPodDetailView.swift in Sources */,
 				140D7968FF9324C834F697A3 /* PodExecView.swift in Sources */,
 				7C871A1C8AC91B05ED99D8D1 /* PodLogView.swift in Sources */,
 				2A0541D7679D348A95BE47FA /* MainWindowView.swift in Sources */,
@@ -1321,6 +1339,7 @@
 				7735E284F8771B7FEBD22810 /* DemoSandbox.swift in Sources */,
 				6E76FF3DA3EF953AD9A70EBC /* DemoFixtures.swift in Sources */,
 				B2730DAC5DBC81292F52EC8A /* DemoRouter.swift in Sources */,
+				704BCA37124F46D1A004DA01 /* DemoPodBrowser.swift in Sources */,
 				F852384B2C4857CAC7FEFF66 /* DemoURLProtocol.swift in Sources */,
 				08D8BF7B151FED8CBF55F299 /* DemoWindow.swift in Sources */,
 				9B9EEE5B427D29D1DAB1C68B /* DemoKeychain.swift in Sources */,
@@ -1334,6 +1353,7 @@
 			files = (
 				2DB7B02BBEF1CB62D744F3A4 /* APIDecodingTests.swift in Sources */,
 				92C899A30B9E4C19B519CCBC /* StorageAuditTests.swift in Sources */,
+				E544E9706CD7460E85D81345 /* ServicePodTests.swift in Sources */,
 				6E7E872D5BD54DD7A6816104 /* APIAuditTests.swift in Sources */,
 				00304EDB3598C20A720568FA /* DemoModeTests.swift in Sources */,
 			);
