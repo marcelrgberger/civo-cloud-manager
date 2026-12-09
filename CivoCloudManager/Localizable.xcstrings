@@ -98158,7 +98158,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese Regel erlaubt derzeit Verbindungen von deiner öffentlichen IP-Adresse. Durch diese Änderung könntest du den Zugriff auf die Instanz verlieren."
+            "value" : "Diese Regel erlaubt derzeit Verbindungen von deiner öffentlichen IP-Adresse. Die Änderung kann dir den Zugang zur Instanz kosten."
           }
         },
         "es" : {
@@ -113876,7 +113876,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es werden nur größere Instanzgrößen angezeigt. Bei Civo lassen sich Instanzen nicht verkleinern."
+            "value" : "Es werden nur größere Instanzgrößen angezeigt. Civo kann eine Instanz nicht verkleinern."
           }
         },
         "en" : {
