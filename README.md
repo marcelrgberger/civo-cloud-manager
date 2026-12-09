@@ -260,7 +260,7 @@ classDiagram
         +invalidate()
         +listNodes()
         +listPods(nodeName)
-        +readPodResource(path, accept)
+        +readPodResource(path, kind)
     }
     class K8sSessionDelegate {
         -KubernetesAPIClient client

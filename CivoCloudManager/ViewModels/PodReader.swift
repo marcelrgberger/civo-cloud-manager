@@ -47,11 +47,15 @@ enum PodReadFailure: Error, Equatable {
     }
 }
 
+enum PodReadKind {
+    case metadata, log
+}
+
 @MainActor
 struct PodReader {
     let target: PodTarget
     let isCurrent: () -> Bool
-    let request: (_ path: String, _ accept: String) async throws -> Data
+    let request: (_ path: String, _ kind: PodReadKind) async throws -> Data
 
     private var collection: String {
         "/api/v1/namespaces/\(Self.segment(target.namespace))"
@@ -67,10 +71,10 @@ struct PodReader {
         guard isCurrent() else { throw PodReadFailure.disconnected }
     }
 
-    private func read(_ path: String, accept: String = "application/json") async throws -> Data {
+    private func read(_ path: String, kind: PodReadKind = .metadata) async throws -> Data {
         try checkContext()
         do {
-            let data = try await request(path, accept)
+            let data = try await request(path, kind)
             try checkContext()
             return data
         } catch {
@@ -111,7 +115,7 @@ struct PodReader {
         ]
         let data: Data
         do {
-            data = try await read("\(podPath)/log?\(query.percentEncodedQuery ?? "")", accept: "text/plain")
+            data = try await read("\(podPath)/log?\(query.percentEncodedQuery ?? "")", kind: .log)
         } catch K8sAPIError.httpError(404, _) {
             _ = try await pod()
             throw options.previous ? PodReadFailure.previousUnavailable : .logNotFound
