@@ -7,6 +7,12 @@ enum CivoAPIError: LocalizedError {
     case decodingError(String)
     case networkError(String)
     case cancelled
+    /// Paging stopped before the last page; the detail is the reason, if any.
+    case incompleteList(String?)
+
+    static var incompleteListMessage: String {
+        String(localized: "Some results may be missing because not all pages could be loaded from Civo.")
+    }
 
     /// Returns true if this error should be silently ignored (e.g. request cancelled during navigation)
     static func isCancelled(_ error: Error) -> Bool {
@@ -49,6 +55,10 @@ enum CivoAPIError: LocalizedError {
             return "Failed to parse API response: \(detail)"
         case .cancelled:
             return ""  // Empty = suppress in UI
+        case .incompleteList(let detail):
+            let message = Self.incompleteListMessage
+            guard let detail, !detail.isEmpty else { return message }
+            return "\(message) \(detail)"
         case .networkError(let detail):
             if detail.contains("cancelled") {
                 return ""  // Empty = suppress in UI
@@ -77,6 +87,35 @@ struct PaginatedResponse<T: Decodable & Sendable>: Decodable, Sendable {
     }
 }
 
+/// A list gathered from all pages of a paginated endpoint.
+struct PaginatedList<T: Sendable>: Sendable {
+    let items: [T]
+    /// False when paging stopped early (page cap, repeated or non-advancing page), so items may be missing.
+    let isComplete: Bool
+
+    /// The items, or an error for callers that must not act on a partial list.
+    func completeItems() throws -> [T] {
+        guard isComplete else { throw CivoAPIError.incompleteList(nil) }
+        return items
+    }
+}
+
+/// Whether the list a screen shows may be missing entries, carried from one load attempt to the next.
+struct ListCompleteness: Equatable, Sendable {
+    private(set) var mayBeMissingItems = false
+
+    /// A finished load states exactly whether every page arrived.
+    mutating func update<T>(with list: PaginatedList<T>) {
+        mayBeMissingItems = !list.isComplete
+    }
+
+    /// A cancelled load never confirmed the shown list, so it stays flagged until a later load finishes.
+    /// Other failures are reported as errors and keep the last state.
+    mutating func update(after error: Error) {
+        if CivoAPIError.isCancelled(error) { mayBeMissingItems = true }
+    }
+}
+
 /// Simple result from DELETE operations.
 struct CivoResult: Decodable, Sendable {
     let result: String?
@@ -87,12 +126,48 @@ final class CivoAPIClient: Sendable {
 
     private let baseURL = "https://api.civo.com/v2"
     private let session: URLSession
+    private let sensitiveSession: URLSession
 
-    init() {
-        let config = URLSessionConfiguration.default
+    private let settingsAPIKey: @Sendable () -> String
+    private let settingsRegion: @Sendable () -> String
+    private let diagnostic: @Sendable (String) -> Void
+
+    convenience init() {
+        let config = DemoNetwork.configuration(.default)
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60
-        self.session = URLSession(configuration: config)
+        let sensitive = DemoNetwork.configuration(.ephemeral)
+        sensitive.timeoutIntervalForRequest = 30
+        sensitive.timeoutIntervalForResource = 60
+        sensitive.urlCache = nil
+        sensitive.httpCookieStorage = nil
+        sensitive.urlCredentialStorage = nil
+        self.init(session: URLSession(configuration: config), sensitiveSession: URLSession(configuration: sensitive))
+    }
+
+    init(
+        session: URLSession,
+        sensitiveSession: URLSession? = nil,
+        settingsAPIKey: @escaping @Sendable () -> String = { CivoConfig.shared.apiKey },
+        settingsRegion: @escaping @Sendable () -> String = { CivoConfig.shared.region },
+        diagnostic: @escaping @Sendable (String) -> Void = { Log.error($0) }
+    ) {
+        self.session = session
+        self.sensitiveSession = sensitiveSession ?? session
+        self.settingsAPIKey = settingsAPIKey
+        self.settingsRegion = settingsRegion
+        self.diagnostic = diagnostic
+    }
+
+    var region: String { settingsRegion() }
+    var account: CivoAccount { CivoAccount(apiKey: settingsAPIKey()) }
+
+    /// Keeps a multi-request operation on the account and region it started with.
+    func scoped(apiKey: String? = nil, region: String? = nil) -> CivoAPIClient {
+        let key = apiKey ?? settingsAPIKey()
+        let region = region ?? settingsRegion()
+        return CivoAPIClient(session: session, sensitiveSession: sensitiveSession,
+                             settingsAPIKey: { key }, settingsRegion: { region }, diagnostic: diagnostic)
     }
 
     // MARK: - Public API
@@ -103,13 +178,13 @@ final class CivoAPIClient: Sendable {
         queryItems: [URLQueryItem]? = nil,
         regionRequired: Bool = true
     ) async throws -> String {
-        let apiKey = CivoConfig.shared.apiKey
+        let apiKey = settingsAPIKey()
         guard !apiKey.isEmpty else { throw CivoAPIError.noAPIKey }
 
         guard var components = URLComponents(string: "\(baseURL)\(path)") else {
             throw CivoAPIError.networkError("Invalid API path: \(path)")
         }
-        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: CivoConfig.shared.region, regionRequired: regionRequired)
+        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: settingsRegion(), regionRequired: regionRequired)
         if !items.isEmpty { components.queryItems = items }
 
         guard let url = components.url else {
@@ -132,24 +207,49 @@ final class CivoAPIClient: Sendable {
     }
 
     /// GET a decoded response from the API.
+    /// `apiKey` pins the request to one account instead of reading the current key.
     func get<T: Decodable>(
         path: String,
         queryItems: [URLQueryItem]? = nil,
-        regionRequired: Bool = true
+        regionRequired: Bool = true,
+        apiKey: String? = nil,
+        redactDiagnostics: Bool = false
     ) async throws -> T {
-        try await execute("GET", path: path, queryItems: queryItems, regionRequired: regionRequired)
+        try await execute("GET", path: path, queryItems: queryItems, regionRequired: regionRequired, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
     }
 
-    /// GET a paginated list (API returns `{ items: [...] }`).
-    func getPaginatedList<T: Decodable & Sendable>(
+    /// GET every page of a paginated list (API returns `{ page, per_page, pages, items }`).
+    /// Region and API key are fixed before the first page, so a Settings change mid-way cannot mix accounts or regions.
+    func getPaginatedList<T: Decodable & Identifiable & Sendable>(
         path: String,
         queryItems: [URLQueryItem]? = nil,
-        regionRequired: Bool = true
-    ) async throws -> [T] {
-        let response: PaginatedResponse<T> = try await execute(
-            "GET", path: path, queryItems: queryItems, regionRequired: regionRequired
-        )
-        return response.items
+        regionRequired: Bool = true,
+        apiKey pinnedAPIKey: String? = nil,
+        redactDiagnostics: Bool = false
+    ) async throws -> PaginatedList<T> {
+        let apiKey = pinnedAPIKey ?? settingsAPIKey()
+        guard !apiKey.isEmpty else { throw CivoAPIError.noAPIKey }
+        if pinnedAPIKey != nil && !(queryItems ?? []).contains(where: { $0.name == "region" && !($0.value ?? "").isEmpty }) {
+            throw CivoAPIError.noRegion
+        }
+        let filters = try Self.resolvedQueryItems(queryItems, defaultRegion: pinnedAPIKey == nil ? settingsRegion() : "", regionRequired: regionRequired)
+        do {
+            return try await Self.collectPages(filters: filters) { pageQuery in
+                try await self.execute("GET", path: path, queryItems: pageQuery, regionRequired: regionRequired, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
+            }
+        } catch CivoAPIError.incompleteList where redactDiagnostics {
+            throw CivoAPIError.incompleteList(nil)
+        }
+    }
+
+    func patch<T: Decodable>(
+        path: String,
+        body: [String: Any],
+        queryItems: [URLQueryItem],
+        apiKey: String,
+        redactDiagnostics: Bool = false
+    ) async throws -> T {
+        try await execute("PATCH", path: path, queryItems: queryItems, body: body, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
     }
 
     /// GET a plain array list (API returns `[...]`).
@@ -158,28 +258,46 @@ final class CivoAPIClient: Sendable {
         path: String,
         queryItems: [URLQueryItem]? = nil,
         regionRequired: Bool = true,
-        apiKey: String? = nil
+        apiKey: String? = nil,
+        redactDiagnostics: Bool = false
     ) async throws -> [T] {
-        try await execute("GET", path: path, queryItems: queryItems, regionRequired: regionRequired, apiKey: apiKey)
+        try await execute("GET", path: path, queryItems: queryItems, regionRequired: regionRequired, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
     }
 
     /// POST with a JSON body.
+    /// `apiKey` pins the request to one account instead of reading the current key.
     func post<T: Decodable>(
         path: String,
         body: [String: Any],
         queryItems: [URLQueryItem]? = nil,
-        regionRequired: Bool = true
+        regionRequired: Bool = true,
+        apiKey: String? = nil,
+        redactDiagnostics: Bool = false
     ) async throws -> T {
-        try await execute("POST", path: path, queryItems: queryItems, body: body, regionRequired: regionRequired)
+        try await execute("POST", path: path, queryItems: queryItems, body: body, regionRequired: regionRequired, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
     }
 
     /// PUT with a JSON body.
+    /// `apiKey` pins the request to one account instead of reading the current key.
     func put<T: Decodable>(
         path: String,
         body: [String: Any],
-        regionRequired: Bool = true
+        queryItems: [URLQueryItem]? = nil,
+        regionRequired: Bool = true,
+        apiKey: String? = nil,
+        redactDiagnostics: Bool = false
     ) async throws -> T {
-        try await execute("PUT", path: path, body: body, regionRequired: regionRequired)
+        try await execute("PUT", path: path, queryItems: queryItems, body: body, regionRequired: regionRequired, apiKey: apiKey, redactDiagnostics: redactDiagnostics)
+    }
+
+    /// Any method with an optional JSON body, for callers that choose the method per request.
+    func send<T: Decodable>(
+        _ method: String,
+        path: String,
+        body: [String: Any]?,
+        queryItems: [URLQueryItem]? = nil
+    ) async throws -> T {
+        try await execute(method, path: path, queryItems: queryItems, body: body)
     }
 
     /// PUT with a JSON body, discarding the response body.
@@ -196,6 +314,17 @@ final class CivoAPIClient: Sendable {
         let _: CivoResult = try await execute("DELETE", path: path, queryItems: queryItems, regionRequired: regionRequired)
     }
 
+    /// DELETE a resource and decode Civo's answer, for callers that must check it.
+    /// `apiKey` pins the request to one account instead of reading the current key.
+    func delete<T: Decodable>(
+        path: String,
+        queryItems: [URLQueryItem]? = nil,
+        regionRequired: Bool = true,
+        apiKey: String
+    ) async throws -> T {
+        try await execute("DELETE", path: path, queryItems: queryItems, regionRequired: regionRequired, apiKey: apiKey)
+    }
+
     /// Validate an API key by making a test request.
     func validateAPIKey(_ key: String) async -> Bool {
         guard let url = URL(string: "\(baseURL)/regions") else { return false }
@@ -210,6 +339,48 @@ final class CivoAPIClient: Sendable {
         } catch {
             return false
         }
+    }
+
+    // MARK: - Pagination
+
+    /// Page size and page cap follow Civo's own Go client (civogo): 100 per page, at most 100 pages.
+    static let pageSize = 100
+    static let maxPages = 100
+
+    /// Fetches pages from 1 on, each with the same filters, until the last page.
+    /// Without `pages` metadata only an empty page proves the end. A repeated or non-advancing page,
+    /// or reaching `maxPages`, returns the items so far as incomplete. A failed page throws; nothing partial is returned.
+    static func collectPages<T: Identifiable & Sendable>(
+        filters: [URLQueryItem],
+        maxPages: Int = maxPages,
+        fetchPage: ([URLQueryItem]) async throws -> PaginatedResponse<T>
+    ) async throws -> PaginatedList<T> {
+        let baseQuery = filters.filter { $0.name != "page" && $0.name != "per_page" }
+        var items: [T] = []
+        var seenIDs = Set<T.ID>()
+        for page in 1...max(maxPages, 1) {
+            let response: PaginatedResponse<T>
+            do {
+                response = try await fetchPage(baseQuery + [
+                    URLQueryItem(name: "page", value: String(page)),
+                    URLQueryItem(name: "per_page", value: String(pageSize)),
+                ])
+            } catch where page > 1 && !CivoAPIError.isCancelled(error) {
+                throw CivoAPIError.incompleteList(error.localizedDescription)
+            }
+            if Task.isCancelled { throw CivoAPIError.cancelled }
+            if let reportedPage = response.page, reportedPage != page {
+                return PaginatedList(items: items, isComplete: false)
+            }
+            let newItems = response.items.filter { seenIDs.insert($0.id).inserted }
+            if newItems.isEmpty && !response.items.isEmpty {
+                return PaginatedList(items: items, isComplete: false)
+            }
+            items += newItems
+            let isLastPage = response.pages.map { page >= $0 } ?? response.items.isEmpty
+            if isLastPage { return PaginatedList(items: items, isComplete: true) }
+        }
+        return PaginatedList(items: items, isComplete: false)
     }
 
     // MARK: - Core
@@ -232,15 +403,16 @@ final class CivoAPIClient: Sendable {
         queryItems: [URLQueryItem]? = nil,
         body: [String: Any]? = nil,
         regionRequired: Bool = true,
-        apiKey pinnedAPIKey: String? = nil
+        apiKey pinnedAPIKey: String? = nil,
+        redactDiagnostics: Bool = false
     ) async throws -> T {
-        let apiKey = pinnedAPIKey ?? CivoConfig.shared.apiKey
+        let apiKey = pinnedAPIKey ?? settingsAPIKey()
         guard !apiKey.isEmpty else { throw CivoAPIError.noAPIKey }
 
         guard var components = URLComponents(string: "\(baseURL)\(path)") else {
             throw CivoAPIError.networkError("Invalid API path: \(path)")
         }
-        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: CivoConfig.shared.region, regionRequired: regionRequired)
+        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: settingsRegion(), regionRequired: regionRequired)
         if !items.isEmpty { components.queryItems = items }
 
         guard let url = components.url else {
@@ -248,6 +420,7 @@ final class CivoAPIClient: Sendable {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if redactDiagnostics { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.setValue("bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -259,13 +432,13 @@ final class CivoAPIClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await (redactDiagnostics ? sensitiveSession : session).data(for: request)
         } catch is CancellationError {
             throw CivoAPIError.cancelled
         } catch let urlError as URLError where urlError.code == .cancelled {
             throw CivoAPIError.cancelled
         } catch {
-            throw CivoAPIError.networkError(error.localizedDescription)
+            throw CivoAPIError.networkError(redactDiagnostics ? "" : error.localizedDescription)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -273,15 +446,15 @@ final class CivoAPIClient: Sendable {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
-            let message = String(data: data, encoding: .utf8) ?? "Unknown error"
+            let message = redactDiagnostics ? "" : (String(data: data, encoding: .utf8) ?? "Unknown error")
             throw CivoAPIError.httpError(httpResponse.statusCode, message)
         }
 
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            Log.error("Decoding error for \(path): \(error)")
-            throw CivoAPIError.decodingError(error.localizedDescription)
+            diagnostic(redactDiagnostics ? "Unable to decode sensitive API response" : "Decoding error for \(path): \(error)")
+            throw CivoAPIError.decodingError(redactDiagnostics ? "" : error.localizedDescription)
         }
     }
 
@@ -293,13 +466,13 @@ final class CivoAPIClient: Sendable {
         body: [String: Any]? = nil,
         regionRequired: Bool = true
     ) async throws {
-        let apiKey = CivoConfig.shared.apiKey
+        let apiKey = settingsAPIKey()
         guard !apiKey.isEmpty else { throw CivoAPIError.noAPIKey }
 
         guard var components = URLComponents(string: "\(baseURL)\(path)") else {
             throw CivoAPIError.networkError("Invalid API path: \(path)")
         }
-        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: CivoConfig.shared.region, regionRequired: regionRequired)
+        let items = try Self.resolvedQueryItems(queryItems, defaultRegion: settingsRegion(), regionRequired: regionRequired)
         if !items.isEmpty { components.queryItems = items }
 
         guard let url = components.url else {

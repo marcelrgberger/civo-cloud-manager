@@ -15,10 +15,7 @@ final class DashboardViewModel {
     var warnings: [String] = []
 
     var isEditingQuota = false
-    var isSavingQuota = false
-    var quotaSaveError: String?
     var showSuccess = false
-    var needsRefreshAfterQuotaEdit = false
 
     private var refreshTask: Task<Void, Never>?
     private let quotaService = CivoQuotaService()
@@ -61,16 +58,16 @@ final class DashboardViewModel {
         async let loadBalancers = loadBalancerService.listLoadBalancers()
         async let networks = networkService.listNetworks()
 
-        do { clusterCount = try await clusters.count } catch {
+        do { clusterCount = try await clusters.completeItems().count } catch {
             if let msg = CivoAPIError.userMessage(error) { warnings.append("Kubernetes: \(msg)") }
         }
-        do { databaseCount = try await databases.count } catch {
+        do { databaseCount = try await databases.completeItems().count } catch {
             if let msg = CivoAPIError.userMessage(error) { warnings.append("Databases: \(msg)") }
         }
         do { volumeCount = try await volumes.count } catch {
             if let msg = CivoAPIError.userMessage(error) { warnings.append("Volumes: \(msg)") }
         }
-        do { objectStoreCount = try await objectStores.count } catch {
+        do { objectStoreCount = try await objectStores.completeItems().count } catch {
             if let msg = CivoAPIError.userMessage(error) { warnings.append("Object Stores: \(msg)") }
         }
         do { loadBalancerCount = try await loadBalancers.count } catch {
@@ -166,18 +163,4 @@ final class DashboardViewModel {
         return nil
     }
 
-    func requestQuotaChange(_ body: sending [String: Any]) async -> Bool {
-        isSavingQuota = true
-        quotaSaveError = nil
-        defer { isSavingQuota = false }
-
-        do {
-            try await quotaService.requestQuotaChange(body)
-            needsRefreshAfterQuotaEdit = true
-            return true
-        } catch {
-            quotaSaveError = CivoAPIError.userMessage(error)
-            return false
-        }
-    }
 }

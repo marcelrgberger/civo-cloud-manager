@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -10,6 +11,19 @@ private enum ConfigKey {
 extension Notification.Name {
     /// Posted after the stored API key changes, so open console windows can stop using the old account.
     static let civoAPIKeyDidChange = Notification.Name("CivoCloudManager.apiKeyDidChange")
+    /// Posted after the Settings region changes, so captured instance targets of the old region are dropped.
+    static let civoRegionDidChange = Notification.Name("CivoCloudManager.regionDidChange")
+}
+
+/// The account of an API key, held as a SHA-256 fingerprint so the key itself is not kept.
+struct CivoAccount: Equatable, Sendable {
+    private let fingerprint: SHA256.Digest
+
+    var cacheKey: String { fingerprint.map { String(format: "%02x", $0) }.joined() }
+
+    init(apiKey: String) {
+        fingerprint = SHA256.hash(data: Data(apiKey.utf8))
+    }
 }
 
 final class CivoConfig: @unchecked Sendable {
@@ -20,16 +34,21 @@ final class CivoConfig: @unchecked Sendable {
     static let supportPortalURL = URL(string: "https://support.apps.digitalfreedom.co.za")!
 
     var apiKey: String {
-        get { readKeychain() ?? "" }
+        get { DemoMode.isActive ? DemoMode.apiKey : readKeychain() ?? "" }
         set {
+            guard !DemoMode.isActive else { return }
             writeKeychain(newValue)
             NotificationCenter.default.post(name: .civoAPIKeyDidChange, object: nil)
         }
     }
 
     var region: String {
-        get { UserDefaults.standard.string(forKey: ConfigKey.region) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: ConfigKey.region) }
+        get { DemoMode.isActive ? DemoMode.region : AppEnvironment.defaults.string(forKey: ConfigKey.region) ?? "" }
+        set {
+            guard !DemoMode.isActive, newValue != region else { return }
+            AppEnvironment.defaults.set(newValue, forKey: ConfigKey.region)
+            NotificationCenter.default.post(name: .civoRegionDidChange, object: nil)
+        }
     }
 
     var hasAPIKey: Bool { !apiKey.isEmpty }

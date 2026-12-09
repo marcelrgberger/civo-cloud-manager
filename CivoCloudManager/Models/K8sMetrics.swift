@@ -19,6 +19,17 @@ struct K8sMetricsUsage: Codable, Sendable {
 
 struct K8sPodMetricsList: Codable, Sendable {
     let items: [K8sPodMetrics]
+
+    func filtered(to pods: K8sPodList) -> K8sPodMetricsList {
+        let identities = Set(pods.items.compactMap { pod -> String? in
+            guard let namespace = pod.metadata.namespace, let name = pod.metadata.name else { return nil }
+            return "\(namespace)/\(name)"
+        })
+        return K8sPodMetricsList(items: items.filter { metric in
+            guard let namespace = metric.metadata.namespace, let name = metric.metadata.name else { return false }
+            return identities.contains("\(namespace)/\(name)")
+        })
+    }
 }
 
 struct K8sPodMetrics: Codable, Identifiable, Sendable {

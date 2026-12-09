@@ -5,15 +5,11 @@ struct ClusterListView: View {
     @Bindable var vm: KubernetesViewModel
 
     var body: some View {
-        Group {
+        ZStack {
             if let pod = vm.selectedPod {
-                PodLogView(pod: pod, vm: vm) {
-                    withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
-                        vm.selectedPod = nil
-                        vm.podLog = nil
-                    }
-                }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                K8sPodDetailView(target: pod, vm: vm)
+                    .id(pod)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             } else if vm.selectedNode != nil && !vm.nodePods.isEmpty {
                 K8sPodListView(nodeName: vm.selectedNode!.name, vm: vm) {
                     withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
@@ -44,7 +40,7 @@ struct ClusterListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: navigationKey)
         .task { await vm.refresh() }
         .toolbar {
-            if vm.selectedCluster != nil && vm.selectedNode == nil {
+            if vm.selectedCluster != nil && vm.selectedNode == nil && vm.selectedPod == nil {
                 ToolbarItem(placement: .automatic) {
                     Button {
                         Task { await saveKubeconfig() }
@@ -54,14 +50,16 @@ struct ClusterListView: View {
                     .help("Export kubeconfig as YAML file")
                 }
             }
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreating = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new cluster")
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .help("Reload data from API")
-                    .disabled(vm.isLoading)
+            if vm.selectedPod == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.isCreating = true } label: { Label("Add", systemImage: "plus") }
+                        .help("Create new cluster")
+                }
+                ToolbarItem(placement: .automatic) {
+                    Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                        .help("Reload data from API")
+                        .disabled(vm.isLoading)
+                }
             }
         }
         .overlay { SuccessOverlay(isPresented: $vm.showSuccess) }
@@ -71,7 +69,7 @@ struct ClusterListView: View {
     }
 
     private var navigationKey: String {
-        if vm.selectedPod != nil { return "podLog" }
+        if vm.selectedPod != nil { return "podDetail" }
         if !vm.nodePods.isEmpty { return "podList" }
         if vm.selectedNode != nil { return "nodeDetail" }
         if vm.selectedCluster != nil { return "clusterDetail" }
@@ -95,13 +93,17 @@ struct ClusterListView: View {
                             index: index
                         )
                     }
+                    .accessibilityIdentifier(AccessibilityID.clusterRow(cluster.name))
                     .buttonStyle(.plain)
                 }
             }
         }
         .animation(.easeOut, value: vm.clusters.map(\.id))
         .safeAreaInset(edge: .top) {
-            if let error = vm.error { ErrorBanner(message: error) }
+            VStack(spacing: 0) {
+                if let error = vm.error { ErrorBanner(message: error) }
+                if vm.clusterCompleteness.mayBeMissingItems { IncompleteListBanner() }
+            }
         }
         .navigationTitle("Kubernetes Clusters")
         .overlay {

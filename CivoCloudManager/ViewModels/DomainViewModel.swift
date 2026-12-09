@@ -15,7 +15,39 @@ final class DomainViewModel {
     var saveError: String?
     var showSuccess = false
 
-    private let service = CivoDomainService()
+    private let api: CivoAPIClient
+    private let service: CivoDomainService
+    private(set) var verifyingDomainId: String?
+
+    init(api: CivoAPIClient = .shared) {
+        self.api = api
+        self.service = CivoDomainService(api: api)
+    }
+
+    func verifyDomain(_ domain: CivoDomain) async {
+        guard verifyingDomainId == nil else { return }
+        let scoped = api.scoped()
+        verifyingDomainId = domain.id
+        error = nil
+        defer { verifyingDomainId = nil }
+        do {
+            let updated = try await CivoDomainService(api: scoped).verifyDomain(domain.id)
+            guard api.account == scoped.account else { return }
+            if updated.verified == true || (updated.verificationRecordName != nil && updated.verificationRecordValue != nil),
+               let index = domains.firstIndex(where: { $0.id == updated.id }) {
+                domains[index] = updated
+            }
+            guard updated.verified == true else {
+                error = String(localized: "Ownership is not verified yet. Publish the TXT record with your current DNS provider, then try again after DNS propagation.")
+                return
+            }
+            showSuccess = true
+        } catch {
+            guard api.account == scoped.account else { return }
+            self.error = CivoAPIError.userMessage(error)
+        }
+    }
+
 
     func refresh() async {
         isLoading = true

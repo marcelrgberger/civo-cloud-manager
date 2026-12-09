@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct CivoCloudManagerApp: App {
     @State private var appState = AppState()
+    @State private var kubernetesVM = KubernetesViewModel()
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -11,6 +12,7 @@ struct CivoCloudManagerApp: App {
         // NSApp may be nil during init, so defer activation policy to first run loop cycle
         DispatchQueue.main.async {
             NSApp.setActivationPolicy(.accessory)
+            DemoMode.presentAsRegularApp()
         }
     }
 
@@ -35,11 +37,13 @@ struct CivoCloudManagerApp: App {
         .defaultPosition(.center)
 
         Window("Civo Cloud Manager", id: "main") {
-            MainWindowView()
+            MainWindowView(kubernetesVM: kubernetesVM)
+                .environment(appState.firewallClosures)
                 .onDisappear { hideFromDockIfNoWindows() }
         }
         .defaultSize(width: 1100, height: 700)
         .defaultPosition(.center)
+        .defaultLaunchBehavior(DemoMode.isActive ? .presented : .automatic)
         .commands {
             CommandGroup(replacing: .help) {
                 Button("Civo Cloud Manager Help") {
@@ -49,6 +53,19 @@ struct CivoCloudManagerApp: App {
                 .keyboardShortcut("?", modifiers: .command)
             }
         }
+
+        WindowGroup("Container Logs", id: "pod-logs", for: PodLogWindowTarget.self) { $window in
+            if let window {
+                Group {
+                    if StoreManager.shared.isFullAccessUnlocked {
+                        K8sPodDetailView(target: window.pod, vm: kubernetesVM, window: window)
+                    } else { PaywallView() }
+                }
+                .onDisappear { hideFromDockIfNoWindows() }
+            }
+        }
+        .restorationBehavior(.disabled)
+        .defaultSize(width: 780, height: 520)
 
         // Restoration is disabled so a relaunch never silently starts a console session.
         WindowGroup("Console", id: "console", for: ConsoleTarget.self) { $target in

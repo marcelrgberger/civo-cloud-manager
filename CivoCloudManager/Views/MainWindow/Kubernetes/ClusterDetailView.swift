@@ -6,7 +6,8 @@ struct ClusterDetailView: View {
     let onBack: () -> Void
     @State private var showDeleteConfirmation = false
     @State private var appeared = false
-    @State private var editingLabelsPool: CivoNodePool?
+    /// The pool whose labels are edited, with the cluster, account and region it was loaded from.
+    @State private var editingLabels: (pool: CivoNodePoolSpec, target: KubernetesNodePoolTarget)?
 
     private var totalNodes: Int {
         cluster.pools?.reduce(0) { $0 + ($1.count ?? 0) } ?? cluster.numTargetNodes ?? 0
@@ -28,10 +29,28 @@ struct ClusterDetailView: View {
         cluster.pools?.count ?? 0
     }
 
+    private var upgrades: KubernetesUpgradeController { vm.upgrades }
+    private var nodeReplacements: KubernetesNodeRecycleController { vm.nodeReplacements }
+    private var nodePools: KubernetesNodePoolController { vm.nodePools }
+
+    /// The version an accepted upgrade is heading for, until the cluster reports it.
+    private var requestedVersion: String? {
+        upgrades.requestedVersion(forCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if let notice = upgrades.notice(forCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount) {
+                    ErrorBanner(message: notice)
+                }
+                if let notice = nodeReplacements.notice(forCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount) {
+                    ErrorBanner(message: notice)
+                }
+                if let notice = nodePools.notice(forCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount) {
+                    ErrorBanner(message: notice)
+                }
                 if let metrics = vm.clusterMetrics {
                     liveMetricsRow(metrics)
                 } else {
@@ -51,7 +70,7 @@ struct ClusterDetailView: View {
                 if !vm.deployments.isEmpty || !vm.daemonSets.isEmpty || !vm.statefulSets.isEmpty {
                     workloadsSection
                 }
-                if !vm.services.isEmpty || !vm.ingresses.isEmpty { networkingSection }
+                networkingSection
                 if !vm.configMaps.isEmpty || !vm.secrets.isEmpty { configSection }
                 if !vm.pvcs.isEmpty { storageSection }
                 if !vm.namespaces.isEmpty { namespacesSection }
@@ -74,17 +93,41 @@ struct ClusterDetailView: View {
                 .help("Delete this cluster")
             }
         }
-        .sheet(isPresented: Binding(get: { editingLabelsPool != nil }, set: { if !$0 { editingLabelsPool = nil } })) {
-            if let pool = editingLabelsPool {
+        .sheet(isPresented: Binding(get: { editingLabels != nil }, set: { if !$0 { editingLabels = nil } })) {
+            if let (pool, target) = editingLabels {
                 EditLabelsView(
-                    clusterId: cluster.id,
+                    target: target,
                     poolId: pool.id,
                     initialLabels: pool.labels ?? [:],
                     vm: vm
                 ) {
-                    editingLabelsPool = nil
+                    editingLabels = nil
                 }
                 .frame(minWidth: 500, minHeight: 300)
+            }
+        }
+        .sheet(isPresented: Binding(get: { upgrades.session != nil }, set: { if !$0 { upgrades.cancel() } })) {
+            if let session = upgrades.session {
+                UpgradeClusterView(controller: upgrades, session: session) { version in
+                    Task { await upgrade(to: version) }
+                }
+                .frame(minWidth: 480, minHeight: 380)
+            }
+        }
+        .sheet(isPresented: Binding(get: { nodeReplacements.request != nil }, set: { if !$0 { nodeReplacements.cancel() } })) {
+            if let request = nodeReplacements.request {
+                RecycleNodeView(controller: nodeReplacements, request: request) {
+                    Task { await replaceNode() }
+                }
+                .frame(minWidth: 480, minHeight: 360)
+            }
+        }
+        .sheet(isPresented: Binding(get: { nodePools.session != nil }, set: { if !$0 { nodePools.cancel() } })) {
+            if let session = nodePools.session {
+                EditNodePoolsView(controller: nodePools, session: session) { confirmingRemoval in
+                    Task { await savePools(confirmingRemoval: confirmingRemoval) }
+                }
+                .frame(minWidth: 560, minHeight: 520)
             }
         }
         .sheet(isPresented: $showDeleteConfirmation) {
@@ -122,13 +165,49 @@ struct ClusterDetailView: View {
                             .background(.blue.opacity(0.1))
                             .clipShape(Capsule())
                     }
+                    if let requestedVersion {
+                        Label("Upgrade to \(requestedVersion) requested", systemImage: "clock.arrow.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if let available = cluster.upgradeAvailableTo, !available.isEmpty {
+                        Text("Upgrade available: \(available)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer()
+            Button("Upgrade...", systemImage: "arrow.up.circle") {
+                Task {
+                    await upgrades.begin(upgrading: cluster, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount)
+                }
+            }
+            .accessibilityIdentifier(AccessibilityID.clusterUpgrade)
+            .help("Upgrade this cluster to a newer Kubernetes version")
+            .disabled(upgrades.session != nil || upgrades.isSending)
             StatusBadge(status: cluster.status)
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -10)
+    }
+
+    /// Civo has only accepted the request; the reloaded status shows how the upgrade proceeds.
+    private func upgrade(to version: CivoKubernetesVersion) async {
+        guard let outcome = await upgrades.upgrade(to: version), outcome != .cancelled else { return }
+        await vm.reloadSelectedCluster(cluster.id)
+    }
+
+    /// Civo has only accepted the request; the reloaded cluster and node list show how the replacement proceeds.
+    private func replaceNode() async {
+        guard let outcome = await nodeReplacements.confirm(), outcome != .cancelled else { return }
+        await vm.reloadSelectedCluster(cluster.id)
+        if vm.isK8sConnected { await vm.loadNodes() }
+    }
+
+    /// Civo has only accepted the request; the reloaded cluster shows how the pools change.
+    private func savePools(confirmingRemoval: Bool) async {
+        guard await nodePools.save(confirmingRemoval: confirmingRemoval) != nil else { return }
+        await vm.reloadSelectedCluster(cluster.id)
     }
 
     // MARK: - Stats
@@ -361,29 +440,88 @@ struct ClusterDetailView: View {
 
     // MARK: - Networking
 
+    private func serviceRow(_ service: K8sService, pods: [K8sPod]?) -> some View {
+        let hasSelector = service.spec?.selector?.isEmpty == false && service.type != "ExternalName"
+        return DisclosureGroup(isExpanded: Binding(get: {
+            vm.expandedServiceIDs.contains(service.id)
+        }, set: { expanded in
+            if expanded { vm.expandedServiceIDs.insert(service.id) }
+            else { vm.expandedServiceIDs.remove(service.id) }
+        })) {
+            if service.type == "ExternalName" {
+                Text("ExternalName Services resolve DNS names.")
+            } else if !hasSelector {
+                Text("This Service has no Pod selector.")
+            } else if let failure = vm.podListFailure {
+                Text(failure.message)
+            } else if let pods {
+                if pods.isEmpty { Text("No matching Pods") }
+                ForEach(pods) { pod in
+                    Button { vm.selectPod(pod) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "square.stack.3d.up")
+                            VStack(alignment: .leading) {
+                                Text(verbatim: pod.name).fontWeight(.medium)
+                                HStack {
+                                    Text(verbatim: pod.displayPhase)
+                                    if let ready = pod.readiness {
+                                        Label(ready, systemImage: "checkmark.circle")
+                                            .accessibilityLabel(Text("Readiness")).accessibilityValue(Text(verbatim: ready))
+                                    }
+                                    if let restarts = pod.restartCount { Text("\(restarts) restarts") }
+                                    if let node = pod.spec?.nodeName { Text(verbatim: node) }
+                                }.font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            } else { ProgressView("Loading pods...").controlSize(.small) }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: service.name).fontWeight(.medium)
+                HStack {
+                    Text(verbatim: service.namespace)
+                    Text(verbatim: service.type)
+                    if let ports = service.spec?.ports {
+                        Text(verbatim: ports.compactMap { port in
+                            port.port.map { "\($0)/\(port.protocol ?? "TCP")" }
+                        }.joined(separator: ", "))
+                    }
+                    if hasSelector {
+                        if let pods { Text("Matching Pods: \(pods.count)") }
+                        else { Text("Matching Pods: —") }
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 8)
+    }
+
     private var networkingSection: some View {
         GroupBox("Networking") {
             VStack(spacing: 4) {
-                if !vm.services.isEmpty {
-                    DisclosureGroup("Services (\(vm.filteredServices.count))") {
-                        ForEach(vm.filteredServices) { svc in
-                            HStack(spacing: 8) {
-                                Image(systemName: svc.type == "LoadBalancer" ? "arrow.triangle.branch" : "network")
-                                    .font(.caption).foregroundStyle(.blue)
-                                Text(svc.name).font(.caption.weight(.medium))
-                                Text(svc.namespace).font(.caption2).foregroundStyle(.tertiary)
-                                Spacer()
-                                Text(svc.type).font(.caption2)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(.blue.opacity(0.1)).clipShape(Capsule())
-                                if let ports = svc.spec?.ports {
-                                    Text(ports.map { "\($0.port ?? 0)" }.joined(separator: ","))
-                                        .font(.caption2.monospaced()).foregroundStyle(.secondary)
-                                }
-                            }
+                DisclosureGroup(isExpanded: $vm.servicesExpanded) {
+                    if !vm.podBrowsingConnected && vm.isLoadingK8s {
+                        ProgressView("Loading Services…")
+                    } else if !vm.podBrowsingConnected {
+                        Text("Cluster disconnected")
+                    } else if let failure = vm.serviceListFailure {
+                        Text(failure.message)
+                    } else if !vm.servicesLoaded {
+                        ProgressView("Loading Services…")
+                    } else if vm.filteredServices.isEmpty {
+                        Text("No Services")
+                    } else {
+                        let podsByNamespace = vm.servicePods.map { Dictionary(grouping: $0, by: \.namespace) }
+                        ForEach(vm.filteredServices) { service in
+                            serviceRow(service, pods: podsByNamespace.map { service.matchingPods(in: $0[service.namespace] ?? []) })
                         }
                     }
-                    .font(.caption.weight(.medium))
+                } label: {
+                    if vm.servicesLoaded && vm.serviceListFailure == nil { Text("Services (\(vm.filteredServices.count))") }
+                    else { Text("Services") }
                 }
                 if !vm.ingresses.isEmpty {
                     DisclosureGroup("Ingresses (\(vm.filteredIngresses.count))") {
@@ -688,7 +826,7 @@ struct ClusterDetailView: View {
     // MARK: - Node Pools
 
     private var nodePoolsSection: some View {
-        GroupBox("Node Pools") {
+        GroupBox {
             if let pools = cluster.pools, !pools.isEmpty {
                 VStack(spacing: 4) {
                     ForEach(Array(pools.enumerated()), id: \.element.id) { index, pool in
@@ -721,6 +859,25 @@ struct ClusterDetailView: View {
                     .foregroundStyle(.secondary)
                     .padding(8)
             }
+        } label: {
+            HStack {
+                Text("Node Pools")
+                Spacer()
+                if nodePools.isChangePending(forCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount) {
+                    Label("Changes requested", systemImage: "clock.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                Button("Edit Pools...", systemImage: "slider.horizontal.3") {
+                    Task {
+                        await nodePools.begin(editing: cluster, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount)
+                    }
+                }
+                .font(.caption)
+                .buttonStyle(.borderless)
+                .help("Change node counts, add pools or remove them")
+                .disabled(nodePools.session != nil || nodePools.isSending)
+            }
         }
         .opacity(appeared ? 1 : 0)
         .animation(.easeOut(duration: 0.3).delay(0.3), value: appeared)
@@ -741,30 +898,33 @@ struct ClusterDetailView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     ForEach(Array(names.enumerated()), id: \.offset) { _, name in
-                        Button {
-                            Task {
-                                if vm.k8sNodes.isEmpty {
-                                    await vm.connectToCluster(cluster.id)
-                                    await vm.loadNodes()
+                        HStack(spacing: 8) {
+                            Button {
+                                Task {
+                                    if vm.k8sNodes.isEmpty {
+                                        await vm.connectToCluster(cluster.id)
+                                        await vm.loadNodes()
+                                    }
+                                    if let node = vm.k8sNodes.first(where: { $0.name == name }) {
+                                        vm.selectedNode = node
+                                    }
                                 }
-                                if let node = vm.k8sNodes.first(where: { $0.name == name }) {
-                                    vm.selectedNode = node
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "desktopcomputer")
+                                        .font(.caption)
+                                        .foregroundStyle(.blue)
+                                    Text(name)
+                                        .font(.caption.monospaced())
+                                    Spacer()
+                                    Image(systemName: "chevron.forward")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "desktopcomputer")
-                                    .font(.caption)
-                                    .foregroundStyle(.blue)
-                                Text(name)
-                                    .font(.caption.monospaced())
-                                Spacer()
-                                Image(systemName: "chevron.forward")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
+                            .buttonStyle(.plain)
+                            nodeReplacementControl(name)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -775,9 +935,15 @@ struct ClusterDetailView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if vm.isK8sConnected {
+                    if vm.isK8sConnected, let account = vm.selectedClusterAccount {
                         Button {
-                            editingLabelsPool = pool
+                            guard let configuration = CivoNodePoolSpec(pool, requested: cluster.requiredPools?.first(where: { $0.id == pool.id })) else {
+                                vm.error = KubernetesNodePoolError.poolStateUnknown(pool.id).message
+                                return
+                            }
+                            editingLabels = (configuration, KubernetesNodePoolTarget(
+                                clusterId: cluster.id, clusterName: cluster.name, region: vm.selectedClusterRegion, account: account
+                            ))
                         } label: {
                             Label("Edit", systemImage: "pencil")
                                 .font(.caption)
@@ -828,6 +994,25 @@ struct ClusterDetailView: View {
         .padding(.leading, 28)
     }
 
+    /// "Replace node..." only for a hostname that names exactly one node of the cluster; once Civo accepted a
+    /// replacement, the node shows it as requested until the cluster no longer lists it.
+    @ViewBuilder
+    private func nodeReplacementControl(_ hostname: String) -> some View {
+        if nodeReplacements.isReplacementRequested(hostname, inCluster: cluster.id, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount) {
+            Label("Replacement requested", systemImage: "clock.arrow.circlepath")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        } else if KubernetesNodeRecycleController.canOffer(hostname, in: cluster) {
+            Button("Replace node...", systemImage: "arrow.triangle.2.circlepath") {
+                nodeReplacements.begin(replacing: hostname, in: cluster, region: vm.selectedClusterRegion, account: vm.selectedClusterAccount)
+            }
+            .font(.caption)
+            .buttonStyle(.borderless)
+            .help("Replace this worker node with a new one")
+            .disabled(nodeReplacements.request != nil || nodeReplacements.isSending)
+        }
+    }
+
     private func labelsForPool(_ pool: CivoNodePool) -> [String: String] {
         guard let instanceNames = pool.instanceNames else { return [:] }
         // Find K8s nodes matching this pool's instances and collect their labels
@@ -871,12 +1056,15 @@ struct ClusterDetailView: View {
                                 Text(app.name ?? app.application ?? "Unknown")
                                     .font(.subheadline.weight(.medium))
                                 if let version = app.version {
-                                    Text(version)
+                                    Text(app.planLabel.map { "\(version) - \($0)" } ?? version)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                             Spacer()
+                            Text(app.state.label)
+                                .font(.caption)
+                                .foregroundStyle(app.state == .installed ? Color.secondary : Color.orange)
                         }
                         .padding(.vertical, 2)
                         .modifier(StaggeredAppear(index: index))

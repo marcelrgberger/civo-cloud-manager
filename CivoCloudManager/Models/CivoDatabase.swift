@@ -30,3 +30,13 @@ struct CivoDatabase: Codable, Identifiable, Sendable {
         case createdAt = "created_at"
     }
 }
+
+struct CivoDatabaseVersion: Codable, Equatable, Sendable {
+    let softwareVersion: String
+    let isDefault: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case softwareVersion = "software_version"
+        case isDefault = "default"
+    }
+}
