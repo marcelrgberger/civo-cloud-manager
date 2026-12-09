@@ -3167,12 +3167,62 @@ struct InstanceResizeTests {
         let rates = ["instance-g3.medium": 0.029762, "instance-g3.large": 0.059524, "instance-g4s.medium": 0]
         let current = CivoCharge.hourlyRate(forSize: "g3.medium", in: rates)
         let estimate = try #require(ResizeCostEstimate(currentHourly: current, newHourly: CivoCharge.hourlyRate(forSize: "g3.large", in: rates)))
-        #expect(abs(estimate.hourlyDifference - 0.029762) < 0.000001)
-        #expect(abs(estimate.monthlyDifference - 21.72626) < 0.0001)
+        // Shown as $0.0298 and $0.0595, so the change is $0.0297 although the exact rates differ by $0.029762.
+        #expect(abs(estimate.hourlyDifference - 0.0297) < 1e-12)
+        #expect(abs(estimate.monthlyDifference - 21.681) < 1e-9)
+        #expect(estimate.direction == .increase)
 
         #expect(CivoCharge.hourlyRate(forSize: "g4s.medium", in: rates) == nil)
         #expect(ResizeCostEstimate(currentHourly: current, newHourly: CivoCharge.hourlyRate(forSize: "g4s.medium", in: rates)) == nil)
         #expect(ResizeCostEstimate(currentHourly: nil, newHourly: 0.059524) == nil)
+    }
+
+    @Test("Shown new rate minus shown current rate equals the shown change, in either direction")
+    func costEstimateMatchesShownRates() throws {
+        let locale = Locale(identifier: "en_US")
+        let rate = CivoCharge.hourlyPriceFormat.locale(locale)
+        let change = rate.sign(strategy: .always())
+        // The current rate of the store screenshot was 0.02975…, shown as $0.0298.
+        let pairs: [(current: Double, new: Double, shown: String, direction: ResizeCostEstimate.Direction)] = [
+            (0.029751, 0.059524, "+$0.0297", .increase),
+            (0.010449, 0.020351, "+$0.01", .increase),
+            (0.059524, 0.029762, "-$0.0297", .decrease),
+            (0.029762, 0.02976, "$0.00", .unchanged),
+        ]
+        for pair in pairs {
+            let estimate = try #require(ResizeCostEstimate(currentHourly: pair.current, newHourly: pair.new))
+            let shownCurrent = try Decimal(estimate.currentHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownNew = try Decimal(estimate.newHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownChange = try Decimal(estimate.hourlyDifference.formatted(rate), format: .currency(code: "USD").locale(locale))
+            #expect(shownNew - shownCurrent == shownChange, "\(pair)")
+            #expect(estimate.direction == pair.direction, "\(pair)")
+            if pair.direction != .unchanged {
+                #expect(estimate.hourlyDifference.formatted(change) == pair.shown, "\(pair)")
+            }
+        }
+    }
+
+    @Test("Half-way boundaries round like the currency format, in both directions and both locales",
+          arguments: ["en_US", "de_DE"])
+    func costEstimateRoundingBoundaries(localeIdentifier: String) throws {
+        let locale = Locale(identifier: localeIdentifier)
+        let rate = CivoCharge.hourlyPriceFormat.locale(locale)
+        let pairs: [(current: Double, new: Double)] = [
+            (0.00015, 0.0003),
+            (0.0003, 0.00015),
+            (0.00015, 0.00015),
+            (0.00025, 0.00045),
+            (0.02975, 0.0595),
+        ]
+        for pair in pairs {
+            let estimate = try #require(ResizeCostEstimate(currentHourly: pair.current, newHourly: pair.new))
+            let shownCurrent = try Decimal(estimate.currentHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownNew = try Decimal(estimate.newHourly.formatted(rate), format: .currency(code: "USD").locale(locale))
+            let shownChange = try Decimal(estimate.hourlyDifference.formatted(rate), format: .currency(code: "USD").locale(locale))
+            #expect(shownNew - shownCurrent == shownChange, "\(pair) \(localeIdentifier)")
+            #expect(CivoCharge.decimal(estimate.hourlyDifference) == shownChange, "\(pair) \(localeIdentifier)")
+        }
+        #expect(CivoCharge.displayedHourlyRate(0.00015) == 0.0002)
     }
 
     /// Regression for the empty picker of 2026-11-22: the sheet showed only the sizes the Create form had loaded,
@@ -6941,5 +6991,175 @@ struct ReservedIPTests {
         #expect(env.controller.notice == ReservedIPController.Notice(message: ReservedIPController.refreshFailedMessage, offersReload: true))
         env.controller.listDidLoad()
         #expect(env.controller.notice == nil)
+    }
+}
+
+@Suite("Quota ring numbers")
+struct QuotaNumberFormatTests {
+    private let english = Locale(identifier: "en_US")
+    private let german = Locale(identifier: "de_DE")
+
+    @Test("Values below one thousand stay exact")
+    func smallValues() {
+        #expect(QuotaNumberFormat.compact(0, locale: english) == "0")
+        #expect(QuotaNumberFormat.compact(7, locale: english) == "7")
+        #expect(QuotaNumberFormat.compact(999, locale: english) == "999")
+    }
+
+    @Test("Thousands and millions are shortened, never rounded up")
+    func largeValues() {
+        #expect(QuotaNumberFormat.compact(1_000, locale: english) == "1k")
+        #expect(QuotaNumberFormat.compact(1_100, locale: english) == "1.1k")
+        #expect(QuotaNumberFormat.compact(1_999, locale: english) == "1.9k")
+        #expect(QuotaNumberFormat.compact(12_345, locale: english) == "12k")
+        #expect(QuotaNumberFormat.compact(999_999, locale: english) == "999k")
+        #expect(QuotaNumberFormat.compact(1_250_000, locale: english) == "1.2M")
+    }
+
+    @Test("The decimal separator follows the locale")
+    func localeSeparator() {
+        #expect(QuotaNumberFormat.compact(1_100, locale: german) == "1,1k")
+        #expect(QuotaNumberFormat.usage(1_500, of: 5_000, locale: german) == "1,5k/5k")
+    }
+
+    @Test("Usage and limit fit the ring")
+    func usageFitsRing() {
+        #expect(QuotaNumberFormat.usage(1_100, of: 2_000, locale: english) == "1.1k/2k")
+        #expect(QuotaNumberFormat.usage(3, of: 16, locale: english) == "3/16")
+        for (usage, limit) in [(1_100, 2_000), (999_999, 999_999), (9_999, 10_000), (123, 999)] {
+            #expect(QuotaNumberFormat.usage(usage, of: limit, locale: english).count <= 9)
+        }
+    }
+
+    @Test("Unequal values in the same rounding step never read as the limit reached")
+    func unequalValuesStayDistinct() {
+        #expect(QuotaNumberFormat.usage(1_100, of: 1_199, locale: english) == "1100/1199")
+        #expect(QuotaNumberFormat.usage(12_000, of: 12_500, locale: english) == "12k/12.5k")
+        #expect(QuotaNumberFormat.usage(4_350, of: 4_359, locale: english) == "4350/4359")
+        #expect(QuotaNumberFormat.usage(1_200_000, of: 1_250_000, locale: english) == "1.2M/1.25M")
+        #expect(QuotaNumberFormat.usage(1_100, of: 1_199, locale: german) == "1100/1199")
+        #expect(QuotaNumberFormat.usage(12_000, of: 12_500, locale: german) == "12k/12,5k")
+    }
+
+    @Test("Usage over the limit stays distinguishable and is not rounded up")
+    func overLimitStaysDistinct() {
+        #expect(QuotaNumberFormat.usage(1_199, of: 1_100, locale: english) == "1199/1100")
+        #expect(QuotaNumberFormat.usage(12_500, of: 12_000, locale: english) == "12.5k/12k")
+        #expect(QuotaNumberFormat.usage(12_999, of: 12_000, locale: english) == "12.9k/12k")
+    }
+
+    @Test("Equal values keep the short form")
+    func equalValues() {
+        #expect(QuotaNumberFormat.usage(1_199, of: 1_199, locale: english) == "1.1k/1.1k")
+    }
+
+    @Test("Shortened text of different values always differs")
+    func neverIdenticalForDifferentValues() {
+        let values = [999, 1_000, 1_001, 1_099, 1_100, 1_199, 9_999, 10_000, 12_345, 12_349, 99_999, 999_999, 1_000_000, 1_234_567, 1_234_568]
+        for usage in values {
+            for limit in values where usage != limit {
+                let parts = QuotaNumberFormat.usage(usage, of: limit, locale: english).split(separator: "/")
+                #expect(parts.count == 2 && parts[0] != parts[1], "\(usage)/\(limit)")
+            }
+        }
+    }
+}
+
+@Suite("Kubernetes version display")
+struct KubernetesVersionDisplayTests {
+    @Test("A cluster's reported version reads like Civo's offered versions")
+    func clusterVersionMatchesOffered() {
+        #expect(KubernetesVersionNumber.displayText("1.29.6-k3s1") == "v1.29.6+k3s1")
+        #expect(KubernetesVersionNumber.displayText("1.31.2-k3s1") == "v1.31.2+k3s1")
+        #expect(KubernetesVersionNumber.displayText("1.30.6+k3s1") == "v1.30.6+k3s1")
+        #expect(KubernetesVersionNumber.displayText("v1.30.6+k3s1") == "v1.30.6+k3s1")
+    }
+
+    @Test("Versions without a build suffix get only the prefix")
+    func plainVersion() {
+        #expect(KubernetesVersionNumber.displayText("1.28.0") == "v1.28.0")
+    }
+
+    @Test("An unknown format is shown as reported")
+    func unknownFormat() {
+        #expect(KubernetesVersionNumber.displayText("talos-1.2") == "talos-1.2")
+        #expect(KubernetesVersionNumber.displayText("") == "")
+    }
+
+    @Test("An offered version shows its label in the same spelling")
+    func offeredVersion() {
+        let labelled = CivoKubernetesVersion(version: "1.30.6-k3s1", flatVersion: nil, label: "v1.30.6+k3s1", type: "stable", isDefault: true, clusterType: "k3s")
+        let unlabelled = CivoKubernetesVersion(version: "1.30.6-k3s1", flatVersion: nil, label: nil, type: "stable", isDefault: nil, clusterType: nil)
+        #expect(labelled.displayText == "v1.30.6+k3s1")
+        #expect(unlabelled.displayText == "v1.30.6+k3s1")
+        #expect(unlabelled.version == "1.30.6-k3s1")
+    }
+
+    @Test("Upgrade notices and errors show versions in the same spelling")
+    @MainActor
+    func noticesAndErrors() {
+        let target = KubernetesUpgradeTarget(clusterId: "c1", clusterName: "prod", region: "LON1", account: CivoAccount(apiKey: "key-a"), fromVersion: "1.29.6-k3s1")
+        let accepted = KubernetesUpgradeController.acceptedMessage(for: target, version: "1.30.6+k3s1")
+        #expect(accepted.contains("v1.29.6+k3s1") && accepted.contains("v1.30.6+k3s1"))
+        #expect(!accepted.contains("1.29.6-k3s1"))
+        #expect(KubernetesUpgradeController.unreadableAnswerMessage(for: target, version: "1.30.6-k3s1").contains("v1.30.6+k3s1"))
+        #expect(KubernetesUpgradeError.upgradeAlreadyRequested("1.30.6-k3s1").message.contains("v1.30.6+k3s1"))
+        #expect(KubernetesUpgradeError.targetUnavailable("1.30.6-k3s1").message.contains("v1.30.6+k3s1"))
+    }
+}
+
+@Suite("Cost amounts")
+struct CostFormatTests {
+    /// Locale-dependent spaces (U+00A0, U+202F) normalised so the expectation reads plainly.
+    private func cost(_ value: Double, _ localeIdentifier: String) -> String {
+        value.formatted(CivoCharge.costFormat.locale(Locale(identifier: localeIdentifier)))
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    @Test("Amounts keep two decimals and follow the locale")
+    func localeFormat() {
+        #expect(cost(71.74, "en_US") == "$71.74")
+        #expect(cost(71.74, "de_DE") == "71,74 $")
+        #expect(cost(283.049, "de_DE") == "283,05 $")
+        #expect(cost(0, "en_US") == "$0.00")
+    }
+}
+
+@Suite("Instance status labels")
+struct InstanceStatusLabelTests {
+    private func localization(_ language: String) throws -> Bundle {
+        try #require(Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:)))
+    }
+
+    @Test("Known Civo statuses are translated and upper-cased, whatever case Civo sends")
+    func knownStatuses() throws {
+        let english = try localization("en")
+        let german = try localization("de")
+        let expected: [(status: String, english: String, german: String)] = [
+            ("ACTIVE", "ACTIVE", "AKTIV"),
+            ("BUILDING", "BUILDING", "WIRD ERSTELLT"),
+            ("SHUTOFF", "SHUTOFF", "AUSGESCHALTET"),
+            ("REBOOTING", "REBOOTING", "WIRD NEU GESTARTET"),
+            ("RESCUE", "RESCUE", "WIEDERHERSTELLUNG"),
+            ("DELETING", "DELETING", "WIRD GELÖSCHT"),
+            ("ERROR", "ERROR", "FEHLER"),
+            ("SUSPENDED", "SUSPENDED", "AUSGESETZT"),
+        ]
+        for row in expected {
+            for status in [row.status, row.status.lowercased(), row.status.capitalized] {
+                #expect(CivoInstance.statusLabel(for: status, bundle: english) == row.english)
+                #expect(CivoInstance.statusLabel(for: status, bundle: german) == row.german)
+            }
+        }
+    }
+
+    @Test("Other statuses are shown as Civo sent them, a missing status as Unknown")
+    func fallback() throws {
+        let german = try localization("de")
+        #expect(CivoInstance.statusLabel(for: "MIGRATING", bundle: german) == "MIGRATING")
+        #expect(CivoInstance.statusLabel(for: "custom-state", bundle: german) == "custom-state")
+        #expect(CivoInstance.statusLabel(for: nil, bundle: try localization("en")) == "Unknown")
+        #expect(CivoInstance.statusLabel(for: nil, bundle: german) == "Unbekannt")
     }
 }

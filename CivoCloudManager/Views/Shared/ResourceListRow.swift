@@ -5,13 +5,15 @@ struct ResourceListRow: View {
     let name: String
     let subtitle: String?
     let status: String?
+    let statusLabel: String?
     var index: Int = 0
 
-    init(icon: String, name: String, subtitle: String? = nil, status: String? = nil, index: Int = 0) {
+    init(icon: String, name: String, subtitle: String? = nil, status: String? = nil, statusLabel: String? = nil, index: Int = 0) {
         self.icon = icon
         self.name = name
         self.subtitle = subtitle
         self.status = status
+        self.statusLabel = statusLabel
         self.index = index
     }
 
@@ -37,7 +39,7 @@ struct ResourceListRow: View {
             Spacer()
 
             if let status {
-                StatusBadge(status: status)
+                StatusBadge(status: status, label: statusLabel)
             }
         }
         .padding(.vertical, 4)

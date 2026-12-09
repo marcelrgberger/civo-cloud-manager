@@ -29,6 +29,26 @@ enum ChargePeriod: String, CaseIterable, Sendable {
     case lastQuarter = "Last Quarter"
     case thisYear = "This Year"
 
+    /// The localized name shown in the period picker; `rawValue` is a stable identifier only.
+    var title: String {
+        switch self {
+        case .currentMonth: String(localized: "This Month")
+        case .lastMonth: String(localized: "Last Month")
+        case .lastQuarter: String(localized: "Last Quarter")
+        case .thisYear: String(localized: "This Year")
+        }
+    }
+
+    /// The label of the estimated total; one phrase per period, since languages inflect the period differently.
+    var estimateTitle: String {
+        switch self {
+        case .currentMonth: String(localized: "Estimated for this month")
+        case .lastMonth: String(localized: "Estimated for last month")
+        case .lastQuarter: String(localized: "Estimated for last quarter")
+        case .thisYear: String(localized: "Estimated for this year")
+        }
+    }
+
     /// Half-open range `[from, to)` in UTC.
     func dateRange(now: Date) -> (from: Date, to: Date) {
         let cal = ChargeCalendar.utc

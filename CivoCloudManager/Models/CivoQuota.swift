@@ -139,9 +139,62 @@ struct CivoQuota: Decodable, Sendable {
     }
 }
 
+/// Short usage numbers for the quota rings, which have room for about nine characters.
+/// From one thousand on, values are shortened with `k` and `M` and cut, never rounded up, so a
+/// ring never shows the limit as reached early. The decimal separator and digits follow the locale.
+enum QuotaNumberFormat {
+    /// Decimal, so cutting `4,350` to two decimals gives `4.35k` and not `4.34k` from a binary fraction.
+    private static let units: [(divisor: Decimal, suffix: String)] = [(1_000_000, "M"), (1_000, "k")]
+    /// Below this scaled value one decimal is shown, so `1.1k` but `12k`.
+    private static let decimalLimit: Decimal = 10
+    /// The most decimals a shortened value gets when usage and limit would otherwise read the same.
+    private static let maxDecimals = 6
+
+    static func compact(_ value: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        let scaled = abs(Decimal(value)) / unit(for: value).divisor
+        return compact(value, decimals: scaled < decimalLimit ? 1 : 0, locale: locale)
+    }
+
+    /// `usage/limit` for the ring. Different values never read the same: when shortening would make them equal,
+    /// the plain numbers or more decimals are shown, whichever is shorter.
+    static func usage(_ usage: Int, of limit: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        let short = pair(compact(usage, locale: locale), compact(limit, locale: locale))
+        guard usage != limit, short.isAmbiguous else { return short.text }
+        let plain = pair(exact(usage, locale: locale), exact(limit, locale: locale))
+        let finer = (1...maxDecimals).lazy
+            .map { pair(compact(usage, decimals: $0, locale: locale), compact(limit, decimals: $0, locale: locale)) }
+            .first { !$0.isAmbiguous } ?? plain
+        return finer.text.count < plain.text.count ? finer.text : plain.text
+    }
+
+    private static func pair(_ usage: String, _ limit: String) -> (text: String, isAmbiguous: Bool) {
+        ("\(usage)/\(limit)", usage == limit)
+    }
+
+    private static func unit(for value: Int) -> (divisor: Decimal, suffix: String) {
+        units.first { abs(Decimal(value)) >= $0.divisor } ?? (1, "")
+    }
+
+    private static func exact(_ value: Int, locale: Locale) -> String {
+        value.formatted(.number.grouping(.never).locale(locale))
+    }
+
+    /// `value` shortened with up to `decimals` decimals, cut toward zero; trailing zeros are dropped.
+    private static func compact(_ value: Int, decimals: Int, locale: Locale) -> String {
+        let unit = unit(for: value)
+        guard unit.divisor > 1 else { return exact(value, locale: locale) }
+        let style = Decimal.FormatStyle.number
+            .precision(.fractionLength(0...decimals))
+            .rounded(rule: .towardZero)
+            .grouping(.never)
+            .locale(locale)
+        return (Decimal(value) / unit.divisor).formatted(style) + unit.suffix
+    }
+}
+
 struct QuotaItem: Identifiable, Sendable {
     let id: String
-    let label: String
+    let label: LocalizedStringResource
     let usage: Int
     let limit: Int
     let icon: String

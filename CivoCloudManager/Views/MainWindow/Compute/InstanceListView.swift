@@ -66,6 +66,7 @@ struct InstanceListView: View {
                             name: inst.name,
                             subtitle: [inst.size, inst.publicIp].compactMap { $0 }.joined(separator: " — "),
                             status: inst.status,
+                            statusLabel: CivoInstance.statusLabel(for: inst.status),
                             index: index
                         )
                     }

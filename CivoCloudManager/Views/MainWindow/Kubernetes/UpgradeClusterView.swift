@@ -16,7 +16,7 @@ struct UpgradeClusterView: View {
     var body: some View {
         Form {
             Section("Current Version") {
-                Text(session.target.fromVersion)
+                Text(verbatim: KubernetesVersionNumber.displayText(session.target.fromVersion))
                     .font(.body.monospaced())
             }
 
@@ -35,7 +35,7 @@ struct UpgradeClusterView: View {
                     Button("Retry") { Task { await controller.loadVersions() } }
                 }
             } footer: {
-                Text("Only versions newer than the current one are offered. Civo does not support downgrades and decides itself whether an upgrade path is allowed.")
+                Text("Only versions newer than the current one are offered. Civo does not support downgrades and determines which upgrade paths are allowed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -60,17 +60,17 @@ struct UpgradeClusterView: View {
                 Button("Cancel") { controller.cancel() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Upgrade...") { isConfirming = true }
+                Button("Upgrade…") { isConfirming = true }
                     .disabled(selected == nil || controller.isSending || controller.isLoadingVersions)
             }
         }
         .confirmationDialog(
-            Text("Upgrade \(session.target.clusterName) from \(session.target.fromVersion) to \(selected?.version ?? "")?"),
+            Text("Upgrade \(session.target.clusterName) from \(KubernetesVersionNumber.displayText(session.target.fromVersion)) to \(selected.map(\.displayText) ?? "")?"),
             isPresented: $isConfirming,
             titleVisibility: .visible,
             presenting: selected
         ) { version in
-            Button("Upgrade to \(version.version)") { onConfirm(version) }
+            Button("Upgrade to \(version.displayText)") { onConfirm(version) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Workloads can be interrupted while Civo upgrades the cluster. The cluster cannot be downgraded afterwards.")
@@ -78,7 +78,7 @@ struct UpgradeClusterView: View {
     }
 
     private func title(of version: CivoKubernetesVersion) -> String {
-        let name = version.label ?? version.version
+        let name = version.displayText
         guard isRecommended(version) else { return name }
         return String(localized: "\(name) (recommended by Civo)")
     }
