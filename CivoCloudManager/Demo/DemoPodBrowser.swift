@@ -47,7 +47,7 @@ enum DemoPodBrowser {
         }
     }
 
-    static func read(_ path: String, _ accept: String) throws -> Data {
+    static func read(_ path: String, _ kind: PodReadKind) throws -> Data {
         guard let url = URLComponents(string: path) else { throw URLError(.badURL) }
         let parts = url.path.split(separator: "/")
         guard parts.starts(with: ["api", "v1", "namespaces", Substring(namespace)]) else {
@@ -70,7 +70,7 @@ enum DemoPodBrowser {
             throw K8sAPIError.httpError(404, "Unknown demo Pod")
         }
         if parts.count == 6 { return try JSONEncoder().encode(pod) }
-        guard parts.count == 7, parts[6] == "log", accept == "text/plain" else {
+        guard parts.count == 7, parts[6] == "log", kind == .log else {
             throw K8sAPIError.httpError(404, "Unknown demo Pod resource")
         }
         guard let container = pod.logContainers.first(where: { $0.name == value("container") }) else {
