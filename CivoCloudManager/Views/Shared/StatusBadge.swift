@@ -2,6 +2,10 @@ import SwiftUI
 
 struct StatusBadge: View {
     let status: String
+    /// Shown instead of `status` where a translated label exists; colour and state still follow `status`.
+    var label: String? = nil
+
+    private var shownStatus: String { label ?? status }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -15,7 +19,7 @@ struct StatusBadge: View {
                     } animation: { _ in .easeInOut(duration: 0.8) }
             }
 
-            Text(status)
+            Text(shownStatus)
                 .font(.caption2.weight(.medium))
         }
         .padding(.horizontal, 8)
@@ -24,7 +28,7 @@ struct StatusBadge: View {
         .foregroundStyle(color)
         .clipShape(Capsule())
         .help(statusDescription)
-        .accessibilityLabel("Status: \(status)")
+        .accessibilityLabel("Status: \(shownStatus)")
         .accessibilityValue(statusDescription)
     }
 
@@ -42,7 +46,7 @@ struct StatusBadge: View {
         if lower == "error" || lower == "failed" || lower == "false" {
             return "Resource encountered an error"
         }
-        return "Current status: \(status)"
+        return "Current status: \(shownStatus)"
     }
 
     private var color: Color {

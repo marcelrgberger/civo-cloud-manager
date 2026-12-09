@@ -108,7 +108,7 @@ struct InstanceDetailView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            StatusBadge(status: instance.status ?? "Unknown")
+            StatusBadge(status: instance.status ?? "Unknown", label: CivoInstance.statusLabel(for: instance.status))
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -10)
@@ -117,8 +117,8 @@ struct InstanceDetailView: View {
     private var specsRow: some View {
         HStack(spacing: 16) {
             specCard("CPU", value: instance.cpuCores.map { "\($0)" } ?? "—", unit: String(localized: "cores"), icon: "cpu", color: .blue, index: 0)
-            specCard("RAM", value: instance.ramMb.map { "\($0)" } ?? "—", unit: "MB", icon: "memorychip", color: .purple, index: 1)
-            specCard("Disk", value: instance.diskGb.map { "\($0)" } ?? "—", unit: "GB", icon: "externaldrive", color: .orange, index: 2)
+            specCard("RAM", value: instance.ramMb.map { "\($0)" } ?? "—", unit: String(localized: "MB"), icon: "memorychip", color: .purple, index: 1)
+            specCard("Disk", value: instance.diskGb.map { "\($0)" } ?? "—", unit: String(localized: "GB"), icon: "externaldrive", color: .orange, index: 2)
         }
     }
 
@@ -179,7 +179,7 @@ struct InstanceDetailView: View {
                         }
                     } else {
                         HStack {
-                            Text(instance.reverseDns ?? "Not set")
+                            Text(instance.reverseDns ?? String(localized: "Not set"))
                                 .font(.subheadline)
                                 .foregroundStyle(instance.reverseDns != nil ? .primary : .tertiary)
                             if let target = vm.consoleTarget(for: instance) {

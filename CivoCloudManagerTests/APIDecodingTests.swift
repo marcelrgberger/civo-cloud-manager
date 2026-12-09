@@ -7125,3 +7125,41 @@ struct CostFormatTests {
         #expect(cost(0, "en_US") == "$0.00")
     }
 }
+
+@Suite("Instance status labels")
+struct InstanceStatusLabelTests {
+    private func localization(_ language: String) throws -> Bundle {
+        try #require(Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:)))
+    }
+
+    @Test("Known Civo statuses are translated and upper-cased, whatever case Civo sends")
+    func knownStatuses() throws {
+        let english = try localization("en")
+        let german = try localization("de")
+        let expected: [(status: String, english: String, german: String)] = [
+            ("ACTIVE", "ACTIVE", "AKTIV"),
+            ("BUILDING", "BUILDING", "WIRD ERSTELLT"),
+            ("SHUTOFF", "SHUTOFF", "AUSGESCHALTET"),
+            ("REBOOTING", "REBOOTING", "WIRD NEU GESTARTET"),
+            ("RESCUE", "RESCUE", "WIEDERHERSTELLUNG"),
+            ("DELETING", "DELETING", "WIRD GELÖSCHT"),
+            ("ERROR", "ERROR", "FEHLER"),
+            ("SUSPENDED", "SUSPENDED", "AUSGESETZT"),
+        ]
+        for row in expected {
+            for status in [row.status, row.status.lowercased(), row.status.capitalized] {
+                #expect(CivoInstance.statusLabel(for: status, bundle: english) == row.english)
+                #expect(CivoInstance.statusLabel(for: status, bundle: german) == row.german)
+            }
+        }
+    }
+
+    @Test("Other statuses are shown as Civo sent them, a missing status as Unknown")
+    func fallback() throws {
+        let german = try localization("de")
+        #expect(CivoInstance.statusLabel(for: "MIGRATING", bundle: german) == "MIGRATING")
+        #expect(CivoInstance.statusLabel(for: "custom-state", bundle: german) == "custom-state")
+        #expect(CivoInstance.statusLabel(for: nil, bundle: try localization("en")) == "Unknown")
+        #expect(CivoInstance.statusLabel(for: nil, bundle: german) == "Unbekannt")
+    }
+}

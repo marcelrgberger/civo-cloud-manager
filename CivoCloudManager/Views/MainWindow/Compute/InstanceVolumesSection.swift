@@ -88,7 +88,7 @@ struct InstanceVolumesSection: View {
                 Text(verbatim: volume.name)
                     .font(.subheadline)
                 HStack(spacing: 8) {
-                    Text(verbatim: volume.sizeDisplay)
+                    Text(verbatim: volume.localizedSizeDisplay)
                     if let mountpoint = volume.mountpoint, !mountpoint.isEmpty {
                         Text(verbatim: mountpoint)
                             .monospaced()
@@ -176,11 +176,18 @@ struct InstanceVolumeAttachSheet: View {
                 HStack {
                     Text(verbatim: volume.name)
                     Spacer()
-                    Text(verbatim: volume.sizeDisplay)
+                    Text(verbatim: volume.localizedSizeDisplay)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+}
+
+private extension CivoVolume {
+    /// Localised size for the instance detail; falls back to the shared `sizeDisplay` ("—" when unknown).
+    var localizedSizeDisplay: String {
+        sizeGb.map { String(localized: "\($0) GB") } ?? sizeDisplay
     }
 }
