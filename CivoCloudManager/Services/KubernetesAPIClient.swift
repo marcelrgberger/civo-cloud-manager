@@ -153,12 +153,17 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
         }
         return try await get("/api/v1/pods")
     }
-    func readPodResource(_ path: String, accept: String) async throws -> Data {
-        guard accept == "text/plain" else { return try await execute(path, cachePolicy: .reloadIgnoringLocalCacheData) }
+    func readPodResource(_ path: String, kind: PodReadKind) async throws -> Data {
+        guard kind == .log else { return try await execute(path, cachePolicy: .reloadIgnoringLocalCacheData) }
         guard !isInvalidated else { throw URLError(.cancelled) }
         guard let url = URL(string: "\(server)\(path)") else { throw URLError(.badURL) }
+        return try await Self.readPodLog(at: url, using: session)
+    }
+
+    static func readPodLog(at url: URL, using session: URLSession) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.setValue(accept, forHTTPHeaderField: "Accept")
+        // Kubernetes negotiates a serializer before returning the plain-text log stream.
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         let task = bytes.task
         defer { task.cancel() }

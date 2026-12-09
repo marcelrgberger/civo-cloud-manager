@@ -42,15 +42,29 @@ struct ServicePodTests {
         PodTarget(connectionID: UUID(), clusterID: "test-id", cluster: "cluster", namespace: "dev", name: "api", uid: "original")
     }
 
-    @Test func containerAndPreviousReachOnlyTheirBoundedLogRequest() async throws {
+    @Test func negotiatedLogStreamKeepsOnlyTheNewestBytes() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PodLogEndpoint.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let url = try #require(URL(string: "https://cluster.invalid/api/v1/namespaces/dev/pods/api/log"))
+        let data = try await KubernetesAPIClient.readPodLog(at: url, using: session)
+        #expect(data.count == PodLogOptions.byteLimit + 1)
+        let snapshot = PodLogSnapshot(data: data)
+        #expect(snapshot.truncated && snapshot.text == "newest\n")
+    }
+
+    @Test(arguments: [false, true])
+    func containerAndPreviousReachOnlyTheirBoundedLogRequest(previous: Bool) async throws {
         let target = target
         var paths: [String] = []
-        let reader = PodReader(target: target, isCurrent: { true }) { path, accept in
+        let reader = PodReader(target: target, isCurrent: { true }) { path, kind in
             paths.append(path)
             if path.contains("/log?") {
-                #expect(accept == "text/plain")
-                return Data("previous output".utf8)
+                #expect(kind == .log)
+                return Data("log output".utf8)
             }
+            #expect(kind == .metadata)
             if path.contains("/events?") {
                 return Data(#"""
                 {"items":[
@@ -64,14 +78,14 @@ struct ServicePodTests {
         let pod = try await reader.pod()
         #expect(pod.logContainers.map(\.name) == ["web", "proxy", "init"])
         #expect(pod.logContainers.map(\.offersPrevious) == [true, false, false])
-        let options = PodLogOptions(container: "web", tailLines: 500, timestamps: true, previous: true)
-        #expect(try await reader.logs(options).snapshot.text == "previous output")
+        let options = PodLogOptions(container: previous ? "web" : "proxy", tailLines: 500, timestamps: !previous, previous: previous)
+        #expect(try await reader.logs(options).snapshot.text == "log output")
         let path = try #require(paths.first { $0.contains("/log?") })
         let url = try #require(URLComponents(string: path))
         #expect(url.path == "/api/v1/namespaces/dev/pods/api/log")
         let items = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-        #expect(items["container"] == "web" && items["previous"] == "true")
-        #expect(items["tailLines"] == "500" && items["timestamps"] == "true")
+        #expect(items["container"] == options.container && items["previous"] == String(previous))
+        #expect(items["tailLines"] == "500" && items["timestamps"] == String(options.timestamps))
         #expect(items["limitBytes"] == nil && items["follow"] != "true")
         #expect(try await reader.events().compactMap(\.reason) == ["Started"])
         let eventURL = try #require(URLComponents(string: paths.last ?? ""))
@@ -194,6 +208,28 @@ struct ServicePodTests {
         #expect((pane.failure == .disconnected) == (action == "disconnect"))
         #expect(window.text == "web output")
     }
+}
+
+private final class PodLogEndpoint: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        // The API server negotiates a serializer before opening the plain-text log stream.
+        let accept = request.value(forHTTPHeaderField: "Accept") ?? "*/*"
+        let supported = ["*/*", "application/json"]
+        let negotiated = accept.split(separator: ",").contains { supported.contains($0.trimmingCharacters(in: .whitespaces)) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: negotiated ? 200 : 406, httpVersion: nil,
+                                       headerFields: ["Content-Type": negotiated ? "text/plain" : "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if negotiated {
+            client?.urlProtocol(self, didLoad: Data(repeating: 0x78, count: PodLogOptions.byteLimit + 20))
+            client?.urlProtocol(self, didLoad: Data("\nnewest\n".utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 @MainActor

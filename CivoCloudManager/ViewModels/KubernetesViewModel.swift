@@ -44,7 +44,7 @@ final class KubernetesViewModel {
     private(set) var servicesLoaded = false
     private var serviceLoadID = UUID()
     private var podLoadID = UUID()
-    private var podRead: ((_ path: String, _ accept: String) async throws -> Data)?
+    private var podRead: ((_ path: String, _ kind: PodReadKind) async throws -> Data)?
     var isLoadingK8s = false
     var k8sError: String?
     var isK8sConnected = false
