@@ -70,7 +70,7 @@ struct ClusterDetailView: View {
                 if !vm.deployments.isEmpty || !vm.daemonSets.isEmpty || !vm.statefulSets.isEmpty {
                     workloadsSection
                 }
-                if !vm.services.isEmpty || !vm.ingresses.isEmpty { networkingSection }
+                networkingSection
                 if !vm.configMaps.isEmpty || !vm.secrets.isEmpty { configSection }
                 if !vm.pvcs.isEmpty { storageSection }
                 if !vm.namespaces.isEmpty { namespacesSection }
@@ -440,29 +440,88 @@ struct ClusterDetailView: View {
 
     // MARK: - Networking
 
+    private func serviceRow(_ service: K8sService, pods: [K8sPod]?) -> some View {
+        let hasSelector = service.spec?.selector?.isEmpty == false && service.type != "ExternalName"
+        return DisclosureGroup(isExpanded: Binding(get: {
+            vm.expandedServiceIDs.contains(service.id)
+        }, set: { expanded in
+            if expanded { vm.expandedServiceIDs.insert(service.id) }
+            else { vm.expandedServiceIDs.remove(service.id) }
+        })) {
+            if service.type == "ExternalName" {
+                Text("ExternalName Services resolve DNS names.")
+            } else if !hasSelector {
+                Text("This Service has no Pod selector.")
+            } else if let failure = vm.podListFailure {
+                Text(failure.message)
+            } else if let pods {
+                if pods.isEmpty { Text("No matching Pods") }
+                ForEach(pods) { pod in
+                    Button { vm.selectPod(pod) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "square.stack.3d.up")
+                            VStack(alignment: .leading) {
+                                Text(verbatim: pod.name).fontWeight(.medium)
+                                HStack {
+                                    Text(verbatim: pod.displayPhase)
+                                    if let ready = pod.readiness {
+                                        Label(ready, systemImage: "checkmark.circle")
+                                            .accessibilityLabel(Text("Readiness")).accessibilityValue(Text(verbatim: ready))
+                                    }
+                                    if let restarts = pod.restartCount { Text("\(restarts) restarts") }
+                                    if let node = pod.spec?.nodeName { Text(verbatim: node) }
+                                }.font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            } else { ProgressView("Loading pods...").controlSize(.small) }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: service.name).fontWeight(.medium)
+                HStack {
+                    Text(verbatim: service.namespace)
+                    Text(verbatim: service.type)
+                    if let ports = service.spec?.ports {
+                        Text(verbatim: ports.compactMap { port in
+                            port.port.map { "\($0)/\(port.protocol ?? "TCP")" }
+                        }.joined(separator: ", "))
+                    }
+                    if hasSelector {
+                        if let pods { Text("Matching Pods: \(pods.count)") }
+                        else { Text("Matching Pods: —") }
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 8)
+    }
+
     private var networkingSection: some View {
         GroupBox("Networking") {
             VStack(spacing: 4) {
-                if !vm.services.isEmpty {
-                    DisclosureGroup("Services (\(vm.filteredServices.count))") {
-                        ForEach(vm.filteredServices) { svc in
-                            HStack(spacing: 8) {
-                                Image(systemName: svc.type == "LoadBalancer" ? "arrow.triangle.branch" : "network")
-                                    .font(.caption).foregroundStyle(.blue)
-                                Text(svc.name).font(.caption.weight(.medium))
-                                Text(svc.namespace).font(.caption2).foregroundStyle(.tertiary)
-                                Spacer()
-                                Text(svc.type).font(.caption2)
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(.blue.opacity(0.1)).clipShape(Capsule())
-                                if let ports = svc.spec?.ports {
-                                    Text(ports.map { "\($0.port ?? 0)" }.joined(separator: ","))
-                                        .font(.caption2.monospaced()).foregroundStyle(.secondary)
-                                }
-                            }
+                DisclosureGroup(isExpanded: $vm.servicesExpanded) {
+                    if !vm.podBrowsingConnected && vm.isLoadingK8s {
+                        ProgressView("Loading Services…")
+                    } else if !vm.podBrowsingConnected {
+                        Text("Cluster disconnected")
+                    } else if let failure = vm.serviceListFailure {
+                        Text(failure.message)
+                    } else if !vm.servicesLoaded {
+                        ProgressView("Loading Services…")
+                    } else if vm.filteredServices.isEmpty {
+                        Text("No Services")
+                    } else {
+                        let podsByNamespace = vm.servicePods.map { Dictionary(grouping: $0, by: \.namespace) }
+                        ForEach(vm.filteredServices) { service in
+                            serviceRow(service, pods: podsByNamespace.map { service.matchingPods(in: $0[service.namespace] ?? []) })
                         }
                     }
-                    .font(.caption.weight(.medium))
+                } label: {
+                    if vm.servicesLoaded && vm.serviceListFailure == nil { Text("Services (\(vm.filteredServices.count))") }
+                    else { Text("Services") }
                 }
                 if !vm.ingresses.isEmpty {
                     DisclosureGroup("Ingresses (\(vm.filteredIngresses.count))") {
