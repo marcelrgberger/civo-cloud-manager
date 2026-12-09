@@ -14,10 +14,7 @@ struct K8sPodListView: View {
             } else {
                 ForEach(Array(vm.nodePods.enumerated()), id: \.element.id) { index, pod in
                     Button {
-                        vm.selectedPod = pod
-                        Task {
-                            await vm.loadPodLog(namespace: pod.namespace, pod: pod.name)
-                        }
+                        vm.selectPod(pod)
                     } label: {
                         podRow(pod, index: index)
                     }
@@ -73,9 +70,7 @@ struct K8sPodListView: View {
                 Text(pod.name)
                     .font(.body.weight(.medium))
                 HStack(spacing: 8) {
-                    if let ns = pod.metadata.labels?["namespace"] ?? pod.spec?.namespace {
-                        Label(ns, systemImage: "folder")
-                    }
+                    Label(pod.namespace, systemImage: "folder")
                     if let containers = pod.status?.containerStatuses {
                         let ready = containers.filter { $0.ready == true }.count
                         Label("\(ready)/\(containers.count) ready", systemImage: "square.stack.3d.up")

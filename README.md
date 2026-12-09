@@ -260,7 +260,7 @@ classDiagram
         +invalidate()
         +listNodes()
         +listPods(nodeName)
-        +getPodLogs(namespace, pod)
+        +readPodResource(path, accept)
     }
     class K8sSessionDelegate {
         -KubernetesAPIClient client
@@ -300,6 +300,12 @@ flowchart TD
 ```
 
 The trust evaluation checks the server certificate chain, host and validity period. Missing trust, a wrong host, an unrelated CA or an expired leaf certificate cannot take the accept path. A weak delegate proxy avoids a session/client retain cycle; invalidation cancels outstanding requests.
+
+In **Kubernetes → cluster → Networking → Services**, expand a Service to see Pods in its namespace matching every selector label. These matches do not establish EndpointSlice membership or readiness. ExternalName and selectorless Services explain why they have no Pod list. Selecting a Pod here or from its Node opens the same detail view with container state, previous termination, conditions, labels, annotation keys and Pod UID-scoped events. Annotation values can contain applied manifests and are omitted.
+
+The embedded **Container Logs** pane and **Open Logs in Window** each read one selected ordinary or init container. Choose 100, 500 or 1000 lines, timestamps or the previous container instance when available. Polling replaces the bounded snapshot every three seconds after a read completes. The pane retains the newest 256 KiB and marks truncated snapshots. Pause and resume polling, refresh manually, search the current buffer, select text or turn off auto-scroll. Each window stays bound to its original cluster connection and Pod UID. A disconnect or account/region change ends that session. The view needs read permission on Pods, Pod logs and, for related events, namespace Events. Kubernetes documents the [Pod log parameters](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/) and [Event field selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/).
+
+For an offline walkthrough, use the Debug demo launch argument `-CCMDemoData`, open a cluster, expand **Services → checkout** and select a Pod. Its `web`, `proxy` and `prepare` containers have distinct fixture logs.
 
 The command-execution feature creates a temporary Kubernetes Job and reads its logs; it is not an interactive exec session in an existing pod.
 

@@ -1,116 +1,184 @@
 import SwiftUI
 
+struct PodLogWindowTarget: Codable, Hashable {
+    let id: UUID
+    let pod: PodTarget
+    let options: PodLogOptions
+
+    init(pod: PodTarget, options: PodLogOptions) {
+        id = UUID()
+        self.pod = pod
+        self.options = options
+    }
+}
+
 struct PodLogView: View {
     let pod: K8sPod
-    @Bindable var vm: KubernetesViewModel
-    let onBack: () -> Void
+    let reader: PodReader
+    let inWindow: Bool
+    @Environment(\.openWindow) private var openWindow
+    @State private var options: PodLogOptions
+    @State private var buffer = PodLogBuffer()
+    @State private var polling = true
     @State private var autoScroll = true
-    @State private var autoRefresh = false
+    @State private var search = ""
+    @State private var refreshID = UUID()
+    @State private var lastRefreshID: UUID?
 
-    private var podNamespace: String { pod.namespace }
+    init(pod: K8sPod, reader: PodReader, window: PodLogWindowTarget?) {
+        self.pod = pod
+        self.reader = reader
+        inWindow = window != nil
+        _options = State(initialValue: window?.options ?? PodLogOptions(container: pod.logContainers.first?.name ?? ""))
+    }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            logHeader
-            Divider()
-            logContent
-        }
-        .navigationTitle("Logs: \(pod.name)")
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button("Back", systemImage: "chevron.backward") { onBack() }
-            }
-            ToolbarItem(placement: .automatic) {
-                Toggle("Auto-refresh", isOn: $autoRefresh)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            ToolbarItem(placement: .automatic) {
-                Toggle("Auto-scroll", isOn: $autoScroll)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task {
-                        await vm.loadPodLog(namespace: podNamespace, pod: pod.name)
-                    }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(vm.isLoadingK8s)
-            }
-        }
-        .task(id: autoRefresh) {
-            guard autoRefresh else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { break }
-                await vm.loadPodLog(namespace: podNamespace, pod: pod.name)
-            }
+    private struct LogRun: Equatable {
+        let options: PodLogOptions
+        let refreshID: UUID
+        let polling: Bool
+    }
+
+    private var containers: [PodContainer] { (buffer.latestPod ?? pod).logContainers }
+
+    private var isPolling: Bool {
+        guard polling else { return false }
+        guard buffer.options == options else { return true }
+        switch buffer.failure {
+        case .gone, .forbidden, .disconnected, .previousUnavailable: return false
+        default: return true
         }
     }
 
-    private var logHeader: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "doc.text")
-                .foregroundStyle(.blue)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pod.name)
-                    .font(.headline)
-                HStack(spacing: 8) {
-                    if let ns = pod.metadata.labels?["namespace"] ?? pod.spec?.namespace {
-                        Text(ns)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+    private var context: String {
+        [reader.target.cluster, reader.target.namespace, reader.target.name, options.container].joined(separator: " / ")
+    }
+
+    var body: some View {
+        let selected = containers.first { $0.name == options.container }
+        let run = LogRun(options: options, refreshID: refreshID, polling: polling)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Container Logs", systemImage: "doc.text").font(.headline)
+                Spacer()
+                if !inWindow {
+                    Button("Open Logs in Window", systemImage: "macwindow.on.rectangle") {
+                        openWindow(id: "pod-logs", value: PodLogWindowTarget(pod: reader.target, options: options))
                     }
-                    StatusBadge(status: pod.status?.phase ?? "Unknown")
+                    .disabled(selected == nil)
                 }
             }
-            Spacer()
-            if vm.isLoadingK8s {
-                ProgressView()
-                    .controlSize(.small)
+            Text(verbatim: context).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            if let selected {
+                controls(selected)
+                if buffer.options == options, buffer.snapshot?.truncated == true {
+                    Text("Showing the latest 256 KiB.").font(.caption).foregroundStyle(.secondary)
+                }
+                logContent
+            } else {
+                Text("No containers reported").foregroundStyle(.secondary)
+                Spacer()
             }
         }
         .padding(12)
-        .background(.quaternary.opacity(0.3))
+        .task(id: run) {
+            guard selected != nil else { return }
+            await readLogs(run)
+        }
+        .onDisappear { buffer.clear() }
+        .onChange(of: selected?.offersPrevious) { _, offers in
+            if offers != true { options.previous = false }
+        }
+        .navigationTitle(inWindow ? Text(verbatim: context) : Text(verbatim: reader.target.name))
     }
 
-    private var logContent: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                if let log = vm.podLog, !log.isEmpty {
-                    Text(log)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .id("logBottom")
-                } else if vm.isLoadingK8s {
-                    ProgressView("Loading logs...")
-                        .padding(40)
+    private func readLogs(_ run: LogRun) async {
+        // Pausing preserves the current snapshot. Changing the query or pressing Refresh still reads once.
+        if run.polling || buffer.options != run.options || lastRefreshID != run.refreshID || (buffer.text == nil && buffer.failure == nil) {
+            lastRefreshID = run.refreshID
+            await buffer.refresh(run.options, using: reader)
+        }
+        guard run.polling else { return }
+        while !Task.isCancelled {
+            guard isPolling else { return }
+            do { try await Task.sleep(for: .seconds(3)) }
+            catch { return }
+            await buffer.refresh(run.options, using: reader)
+        }
+    }
+
+    private func controls(_ selected: PodContainer) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Picker("Container", selection: Binding(get: { options.container }, set: {
+                    options = PodLogOptions(container: $0, tailLines: options.tailLines, timestamps: options.timestamps)
+                })) {
+                    ForEach(containers) { item in
+                        Text(item.isInit ? String(localized: "\(item.name) (init)") : item.name).tag(item.name)
+                    }
+                }
+                Picker("Tail lines", selection: $options.tailLines) {
+                    ForEach([100, 500, 1000], id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                }.fixedSize()
+                Button { refreshID = UUID() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .labelStyle(.iconOnly)
+            }
+            HStack {
+                Toggle("Previous logs", isOn: $options.previous).disabled(!selected.offersPrevious)
+                Toggle("Timestamps", isOn: $options.timestamps)
+                Toggle("Auto-scroll", isOn: $autoScroll)
+                Spacer()
+                Button {
+                    if isPolling { polling = false }
+                    else if polling { refreshID = UUID() }
+                    else { polling = true }
+                } label: {
+                    if isPolling { Label("Pause", systemImage: "pause") }
+                    else { Label("Resume", systemImage: "play") }
+                }
+            }
+            HStack {
+                TextField("Search log lines", text: $search)
+                Text(isPolling ? String(localized: "Poll every 3 seconds") : String(localized: "Paused"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder private var logContent: some View {
+        Group {
+            if buffer.options == options, let failure = buffer.failure {
+                Text(failure.message).foregroundStyle(.secondary)
+            } else if buffer.options == options, let text = buffer.text {
+                if text.isEmpty {
+                    Text("No logs available").foregroundStyle(.secondary)
                 } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "doc.text")
-                            .font(.largeTitle)
-                            .foregroundStyle(.secondary)
-                        Text("No logs available")
-                            .foregroundStyle(.secondary)
+                    let visible = search.isEmpty ? text : text.components(separatedBy: .newlines)
+                        .filter { $0.localizedCaseInsensitiveContains(search) }.joined(separator: "\n")
+                    if visible.isEmpty {
+                        Text("No matching log lines").foregroundStyle(.secondary)
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(verbatim: visible).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Color.clear.frame(height: 1).id("end")
+                                }
+                            }
+                            .onChange(of: visible, initial: true) { _, _ in
+                                if autoScroll { proxy.scrollTo("end", anchor: .bottom) }
+                            }
+                            .onChange(of: autoScroll) { _, enabled in
+                                if enabled { proxy.scrollTo("end", anchor: .bottom) }
+                            }
+                        }
                     }
-                    .padding(40)
                 }
-            }
-            .onChange(of: vm.podLog) { _, _ in
-                if autoScroll {
-                    withAnimation {
-                        proxy.scrollTo("logBottom", anchor: .bottom)
-                    }
-                }
+            } else {
+                ProgressView("Loading logs...").controlSize(.small)
             }
         }
-        .safeAreaInset(edge: .top) {
-            if let error = vm.k8sError { ErrorBanner(message: error) }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
