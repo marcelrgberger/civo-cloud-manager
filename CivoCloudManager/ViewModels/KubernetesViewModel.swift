@@ -263,6 +263,8 @@ final class KubernetesViewModel {
                 servicePods = try DemoPodBrowser.pods
                 servicesLoaded = true
                 podRead = DemoPodBrowser.read
+                servicesExpanded = true
+                expandedServiceIDs = Set(services.filter { $0.name == "checkout" }.map(\.id))
             }
             #endif
             upgrades.clusterDidLoad(cluster, region: client.region, account: client.account)

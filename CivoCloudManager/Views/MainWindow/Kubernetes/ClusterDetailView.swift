@@ -476,6 +476,7 @@ struct ClusterDetailView: View {
                             Image(systemName: "chevron.forward")
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    .accessibilityIdentifier(AccessibilityID.podRow(pod.name))
                 }
             } else { ProgressView("Loading pods...").controlSize(.small) }
         } label: {

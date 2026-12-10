@@ -21,6 +21,7 @@ struct APIHealthView: View {
                 endpointRow(result)
             }
             .listStyle(.inset)
+            .accessibilityIdentifier(AccessibilityID.apiHealthResults)
         }
         .navigationTitle("API Health")
         .toolbar {
@@ -50,6 +51,7 @@ struct APIHealthView: View {
             if isChecking {
                 ProgressView(value: Double(completed), total: Double(results.count))
                     .accessibilityLabel("API check progress")
+                    .accessibilityIdentifier(AccessibilityID.apiHealthProgress)
             }
             HStack(spacing: 16) {
                 summary(.passed)

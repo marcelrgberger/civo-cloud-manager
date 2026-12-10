@@ -68,6 +68,8 @@ enum DemoRouter {
             switch parts[0] {
             case "instances": return DemoFixtures.instances.first { $0["id"] as? String == parts[1] }
             case "ips": return DemoFixtures.reservedIPs.first { $0["id"] as? String == parts[1] }
+            case "loadbalancers": return DemoFixtures.loadBalancers.first { $0["id"] as? String == parts[1] }
+            case "objectstores": return DemoFixtures.objectStores.first { $0["id"] as? String == parts[1] }
             default: return nil
             }
         case 3 where parts[0] == "instances" && parts[2] == "recovery":

@@ -162,6 +162,7 @@ struct PodLogView: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(verbatim: visible).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                        .accessibilityIdentifier(AccessibilityID.podLogText)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     Color.clear.frame(height: 1).id("end")
                                 }

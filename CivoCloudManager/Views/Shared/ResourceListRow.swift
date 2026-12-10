@@ -41,6 +41,8 @@ struct ResourceListRow: View {
             }
         }
         .padding(.vertical, 4)
+        // The whole row takes the click, including the space between name and status.
+        .contentShape(Rectangle())
         .opacity(appeared ? 1 : 0)
         .offset(x: appeared ? 0 : -8)
         .onAppear {
