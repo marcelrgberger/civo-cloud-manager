@@ -35,3 +35,7 @@ user-generated content visible to others, local notifications only.
   `LAWFUL_BASIS_REGISTER` when the helpdesk entry there is next reviewed.
 - **Marketing website** — the site `civo-cloud-manager.app` is named by the owner (issue #17); its
   tags, cookies and policy texts have not been checked and § 3a is not confirmed for it.
+
+## Additional website evidence
+
+The DNS check of 2026-11-25 recorded `civo-cloud-manager.app` on GitHub Pages (`www` CNAME `marcelrgberger.github.io`, apex A records in `185.199.108–111.153`). The historical CRA checklist recorded `security.txt` with host-matching `Canonical`, `Policy: https://digitalfreedom.co.za/security` and `Expires: 2027-08-20`. Sources: the generator note in `shared/PRIVACY_POLICY.en.md` and `internal/CRA_REPORTING_PROCEDURE.en.md` at the source commit above. Verify the live hosting and disclosure, and renew `security.txt` before expiry in the website repository.
