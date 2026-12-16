@@ -159,7 +159,7 @@ struct MainWindowView: View {
                 #if DEBUG
                 .overlay(alignment: .bottomTrailing) {
                     if !DemoMode.isActive {
-                        Text(store.isDebugBuild ? "DEBUG BUILD" : "RELEASE (ids: \(store.purchasedProductIDs.joined(separator: ",")))")
+                        Text(verbatim: store.isDebugBuild ? "DEBUG BUILD" : "RELEASE (ids: \(store.purchasedProductIDs.joined(separator: ",")))")
                             .font(.caption2.monospaced())
                             .padding(4)
                             .background(.black.opacity(0.7))
