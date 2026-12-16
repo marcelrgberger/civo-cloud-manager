@@ -24,6 +24,7 @@ struct FirewallDetailView: View {
                                 )
                             }
                             .disabled(editability(of: rule) != .editable)
+                            .accessibilityIdentifier(AccessibilityID.ruleEdit)
                             Button("Delete", role: .destructive) {
                                 deleteTarget = rule
                             }

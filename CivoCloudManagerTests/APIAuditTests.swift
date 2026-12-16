@@ -345,15 +345,67 @@ struct APIHealthContractTests {
                 }
                 if path == "/v2/objectstores" { return (403, Data("{}".utf8)) }
                 if path == "/v2/volumes" { return (200, Data("not json".utf8)) }
+                if path == "/v2/firewalls" { return (200, Data(#"[{"id":"fixture","name":"test"}]"#.utf8)) }
+                if path == "/v2/firewalls/fixture/rules" { return (200, Data("null".utf8)) }
                 return (200, Data("[]".utf8))
             }
         }
         let api = CivoAPIClient(session: session, settingsAPIKey: { key.withLock { $0 } }, settingsRegion: { region.withLock { $0 } }, diagnostic: { _ in })
-        let results = await CivoAPIHealthService(api: api).checkAll()
+        let service = CivoAPIHealthService(api: api)
+        let pending = CivoAPIHealthService.pendingResults
+        #expect(pending.count == 28)
+        #expect(Set(pending.map(\.id)).count == 28)
+        #expect(pending.allSatisfy { $0.outcome == .pending && $0.durationMilliseconds == nil })
+        let updates = OSAllocatedUnfairLock(initialState: [CivoAPIHealthService.Result]())
+        let results = await service.checkAll { result in
+            updates.withLock { $0.append(result) }
+            if result.path == "/regions", result.outcome == .passed {
+                #expect(paths.withLock { $0 } == ["/v2/regions"])
+            }
+        }
+        #expect(results.map(\.id) == pending.map(\.id))
+        for result in results {
+            let events = updates.withLock { $0.filter { $0.id == result.id } }
+            if result.outcome == .passed || result.outcome == .failed {
+                #expect(events.map(\.outcome) == [.running, result.outcome])
+                #expect(result.durationMilliseconds != nil)
+            } else {
+                #expect(events.count == 1)
+                #expect(result.durationMilliseconds == nil)
+            }
+        }
         let storage = try #require(results.first { $0.path == "/objectstores" })
         #expect(storage.outcome == (objectStoresSupported ? .failed : .unsupported))
         #expect(paths.withLock { $0.contains("/v2/objectstores") } == objectStoresSupported)
         #expect(results.first { $0.path == "/volumes" }?.outcome == .failed)
+        #expect(results.first { $0.path == "/firewalls/:id/rules" }?.outcome == .passed)
+    }
+
+    @Test("Cancellation between publishing running and requesting settles all rows without network access")
+    func cancellation() async {
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let stubID = UUID().uuidString
+        let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Audit-Scope": stubID]
+        config.protocolClasses = [ResourceAuditStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); ResourceAuditStub.handlers.withLock { $0[stubID] = nil } }
+        ResourceAuditStub.handlers.withLock { handlers in
+            handlers[stubID] = { _ in
+                count.withLock { $0 += 1 }
+                return (200, Data("[]".utf8))
+            }
+        }
+        let api = CivoAPIClient(session: session, settingsAPIKey: { "fixture" }, settingsRegion: { "LON1" }, diagnostic: { _ in })
+        let task = Task {
+            await CivoAPIHealthService(api: api).checkAll { result in
+                if result.outcome == .running { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        let results = await task.value
+        #expect(count.withLock { $0 } == 0)
+        #expect(results.count == 28)
+        #expect(results.allSatisfy { $0.outcome == .skipped && $0.durationMilliseconds == nil })
     }
 }
 

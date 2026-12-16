@@ -34,15 +34,23 @@ Run it before any capture.
 
 ## Capturing
 
-One-time per Mac: UI automation must be allowed, otherwise the test runner stops with "Timed out while enabling
-automation mode": `sudo DevToolsSecurity -enable`.
+One-time per Mac:
+
+- UI automation must be allowed, otherwise the test runner stops with "Timed out while enabling automation mode":
+  `sudo DevToolsSecurity -enable` and `sudo automationmodetool enable-automationmode-without-authentication`.
+- The terminal that runs the script needs Screen Recording permission. The test runner has none, so it writes
+  `<name>.request` and the script answers with `screencapture -l` of the app window (`<name>.png`). In-process
+  rendering is no alternative: the sidebar and toolbar are drawn outside the app process and stay empty.
+- The capture window sits on the 2x display; hide other apps there so none of them stays in front of it.
 
     scripts/capture_store_screenshots.sh            # all 16 languages
     scripts/capture_store_screenshots.sh en de      # selected languages
 
 The script builds once, runs the `CivoCloudManagerScreenshots` scheme per language and writes
 `<root>/civocloudmanager-<version>/<lang>/NN-<screen>.png` plus `MANIFEST.md` (default root
-`~/Developer/tmp/ccm-164-captures`, override with `CCM_CAPTURE_ROOT`). It waits for other builds, refuses to run
+`~/Developer/tmp/ccm-164-captures`, override with `CCM_CAPTURE_ROOT`). The sandboxed test runner writes into its own container
+(`~/Library/Containers/de.berger-rosenstock.CivoCloudManagerUITests.xctrunner/Data/tmp/ccm-captures`); the script
+copies each language out. It waits for other builds, refuses to run
 while the installed app is open and never touches the desktop with a pointer of its own: the UI test drives the app
 through accessibility.
 
@@ -51,7 +59,8 @@ rescaling when the size differs. The language is checked against the string cata
 
 Screens: 01-dashboard, 02-firewall-change, 03-firewall-rules (Edit Rule sheet; the context menu closes when it is
 used), 04-resize, 05-k8s-upgrade, 06-reserved-ips (Assign sheet over a free address), 07-tag-filter, 08-billing
-(Cost Estimate).
+(Cost Estimate), 09-api-health (finished read checks with timings), 10-pod-logs (Pod of a Service with its
+container logs).
 
 To add a screen: add identifiers to the controls in `Utilities/AccessibilityID.swift`, then a test method that
 navigates, waits for loaded content and calls `capture`.

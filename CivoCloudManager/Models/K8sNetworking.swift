@@ -10,11 +10,19 @@ struct K8sService: Codable, Identifiable, Sendable {
     let metadata: K8sMetadata
     let spec: K8sServiceSpec?
 
-    var id: String { metadata.uid ?? metadata.name ?? "unknown" }
+    var id: String { metadata.uid ?? "\(namespace)/\(name)" }
     var name: String { metadata.name ?? "unknown" }
     var namespace: String { metadata.namespace ?? "default" }
     var type: String { spec?.type ?? "ClusterIP" }
     var clusterIP: String { spec?.clusterIP ?? "—" }
+    func matchingPods(in pods: [K8sPod]) -> [K8sPod] {
+        guard type != "ExternalName", let namespace = metadata.namespace,
+              let selector = spec?.selector, !selector.isEmpty else { return [] }
+        return pods.filter { pod in
+            pod.metadata.namespace == namespace && selector.allSatisfy { pod.metadata.labels?[$0.key] == $0.value }
+        }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    }
+
 }
 
 struct K8sServiceSpec: Codable, Sendable {

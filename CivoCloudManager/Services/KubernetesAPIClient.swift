@@ -153,8 +153,27 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
         }
         return try await get("/api/v1/pods")
     }
-    func getPodLogs(namespace: String, pod: String, tailLines: Int = 200) async throws -> String {
-        try await getRaw("/api/v1/namespaces/\(e(namespace))/pods/\(e(pod))/log?tailLines=\(tailLines)")
+    func readPodResource(_ path: String, kind: PodReadKind) async throws -> Data {
+        guard kind == .log else { return try await execute(path, cachePolicy: .reloadIgnoringLocalCacheData) }
+        guard !isInvalidated else { throw URLError(.cancelled) }
+        guard let url = URL(string: "\(server)\(path)") else { throw URLError(.badURL) }
+        return try await Self.readPodLog(at: url, using: session)
+    }
+
+    static func readPodLog(at url: URL, using session: URLSession) async throws -> Data {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        // Kubernetes negotiates a serializer before returning the plain-text log stream.
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        let task = bytes.task
+        defer { task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200...299).contains(http.statusCode) else { throw K8sAPIError.httpError(http.statusCode, "") }
+        return try await withTaskCancellationHandler {
+            var tail = PodLogTail()
+            for try await byte in bytes { tail.append(byte) }
+            return tail.data
+        } onCancel: { task.cancel() }
     }
     func deletePod(namespace: String, pod: String) async throws {
         _ = try await execute("/api/v1/namespaces/\(e(namespace))/pods/\(e(pod))", method: "DELETE")
@@ -226,19 +245,15 @@ final class KubernetesAPIClient: NSObject, @unchecked Sendable {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private func getRaw(_ path: String) async throws -> String {
-        let data = try await execute(path)
-        return String(data: data, encoding: .utf8) ?? ""
-    }
-
-    private func execute(_ path: String, method: String = "GET", body: String? = nil, contentType: String = "application/json") async throws -> Data {
+    private func execute(_ path: String, method: String = "GET", body: String? = nil, contentType: String = "application/json",
+                         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) async throws -> Data {
         guard !isInvalidated else {
             throw URLError(.cancelled)
         }
         guard let url = URL(string: "\(server)\(path)") else {
             throw K8sAPIError.httpError(0, "Invalid URL")
         }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")

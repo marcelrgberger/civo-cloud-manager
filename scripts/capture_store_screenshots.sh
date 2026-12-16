@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Captures the eight store screenshots per UI language from the demo-data app and writes MANIFEST.md.
+# Captures the ten store screenshots per UI language from the demo-data app and writes MANIFEST.md.
 # Usage: scripts/capture_store_screenshots.sh [language ...]   (default: all 16 languages, en and de first)
 # See docs/store-screenshots.md. Needs UI automation enabled once on this Mac: sudo DevToolsSecurity -enable
+# The terminal that runs it needs Screen Recording permission: it captures the window for the test runner.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -11,7 +12,9 @@ root=${CCM_CAPTURE_ROOT:-$HOME/Developer/tmp/ccm-164-captures}
 out=$root/civocloudmanager-$version
 derived=${CCM_DERIVED_DATA:-$root/derived-data}
 logs=$root/logs
-screens=(01-dashboard 02-firewall-change 03-firewall-rules 04-resize 05-k8s-upgrade 06-reserved-ips 07-tag-filter 08-billing)
+# The UI test runner is sandboxed and may only write inside its own container; the files are copied out afterwards.
+runner_out=$HOME/Library/Containers/de.berger-rosenstock.CivoCloudManagerUITests.xctrunner/Data/tmp/ccm-captures
+screens=(01-dashboard 02-firewall-change 03-firewall-rules 04-resize 05-k8s-upgrade 06-reserved-ips 07-tag-filter 08-billing 09-api-health 10-pod-logs)
 all_languages=(en de fr es it ja ko nl pl pt ru tr zh-Hans ar hi id)
 languages=("$@")
 [[ ${#languages[@]} -gt 0 ]] || languages=("${all_languages[@]}")
@@ -32,6 +35,34 @@ fi
 
 caffeinate -d -w $$ &
 
+# Prints the CG window number of the demo app's 1440 x 900 pt main window.
+window_id_tool=$root/demo-window-id
+cat >"$root/demo-window-id.swift" <<'SWIFT'
+import CoreGraphics
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+for window in windows where window[kCGWindowOwnerName as String] as? String == "Civo Cloud Manager"
+    && window[kCGWindowLayer as String] as? Int == 0 {
+    let bounds = window[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    if bounds["Width"] == 1440 && bounds["Height"] == 900 { print(window[kCGWindowNumber as String] ?? ""); break }
+}
+SWIFT
+swiftc -O -o "$window_id_tool" "$root/demo-window-id.swift"
+
+# Answers each <name>.request the test writes with <name>.png of the app window (no shadow), written atomically.
+serve_capture_requests() {
+    local dir=$1
+    while true; do
+        for request in "$dir"/*.request; do
+            [[ -e $request ]] || continue
+            local name=${request%.request} id
+            id=$("$window_id_tool")
+            [[ -n $id ]] && screencapture -x -o -l "$id" "$name.tmp.png" && mv "$name.tmp.png" "$name.png"
+            rm -f "$request"
+        done
+        sleep 0.2
+    done
+}
+
 wait_for_idle_xcodebuild
 xcodebuild build-for-testing -project CivoCloudManager.xcodeproj -scheme CivoCloudManagerScreenshots \
     -destination 'platform=macOS' -derivedDataPath "$derived" >"$logs/build.log" 2>&1
@@ -40,14 +71,20 @@ pixel_size() { echo "$(sips -g pixelWidth "$1" | awk '/pixelWidth/ {print $2}')x
 
 failed=()
 for language in "${languages[@]}"; do
-    rm -rf "${out:?}/$language"
+    rm -rf "${out:?}/$language" "${runner_out:?}/$language"
     wait_for_idle_xcodebuild
+    mkdir -p "$runner_out/$language"
+    serve_capture_requests "$runner_out/$language" &
+    server=$!
     # xcodebuild forwards TEST_RUNNER_ variables to the test runner without the prefix.
-    TEST_RUNNER_CCM_CAPTURE_LANG=$language TEST_RUNNER_CCM_CAPTURE_OUT=$out \
+    TEST_RUNNER_CCM_CAPTURE_LANG=$language TEST_RUNNER_CCM_CAPTURE_OUT=$runner_out \
         TEST_RUNNER_CCM_STRINGS_PATH=$repo/CivoCloudManager/Localizable.xcstrings \
         xcodebuild test-without-building -project CivoCloudManager.xcodeproj -scheme CivoCloudManagerScreenshots \
         -destination 'platform=macOS' -derivedDataPath "$derived" \
         -resultBundlePath "$logs/$language-$(date +%H%M%S).xcresult" >"$logs/$language.log" 2>&1 || failed+=("$language")
+    kill "$server" 2>/dev/null || true
+    mkdir -p "$out/$language"
+    cp "$runner_out/$language"/*.png "$out/$language/" 2>/dev/null || true
 done
 
 {

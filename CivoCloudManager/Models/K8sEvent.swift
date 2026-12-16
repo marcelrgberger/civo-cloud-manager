@@ -20,6 +20,7 @@ struct K8sEvent: Codable, Identifiable, Sendable {
 }
 
 struct K8sObjectReference: Codable, Sendable {
+    let uid: String?
     let kind: String?
     let name: String?
     let namespace: String?
