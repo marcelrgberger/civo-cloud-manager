@@ -334,8 +334,8 @@ enum K8sAPIError: LocalizedError {
         case .commandTimedOut: return String(localized: "The Kubernetes command timed out.")
         case .commandOutputMissing: return String(localized: "The completed command's pod could not be found.")
         case .commandCleanupFailed(let job, let detail): return String(localized: "Could not remove temporary job '\(job)': \(detail)")
-        case .invalidCertificate(let detail): return "Certificate error: \(detail)"
-        case .httpError(let code, let msg): return "K8s API error (\(code)): \(msg)"
+        case .invalidCertificate(let detail): return String(localized: "Certificate error: \(detail)")
+        case .httpError(let code, let msg): return String(localized: "K8s API error (\(code)): \(msg)")
         }
     }
 }

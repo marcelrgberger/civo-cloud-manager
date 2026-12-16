@@ -171,5 +171,5 @@ final class StoreManager {
 
 enum StoreError: LocalizedError {
     case verificationFailed
-    var errorDescription: String? { "Transaction verification failed." }
+    var errorDescription: String? { String(localized: "Transaction verification failed.") }
 }

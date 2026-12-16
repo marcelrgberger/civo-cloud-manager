@@ -833,7 +833,7 @@ final class InstanceViewModel {
     }
 
     func updateInstance(_ target: ConsoleTarget, reverseDns: String) async {
-        await perform("Set Reverse DNS to \(reverseDns)", on: target) {
+        await perform("Set Reverse DNS to %@", detail: reverseDns, on: target) {
             try await $0.updateInstance(target.instanceId, body: ["reverse_dns": reverseDns], region: target.region)
         }
     }
@@ -884,7 +884,7 @@ final class InstanceViewModel {
             error = problem.message
             return
         }
-        await perform("Resized to \(size)", on: target) {
+        await perform("Resized to %@", detail: size, on: target) {
             try await $0.resizeInstance(target.instanceId, size: size, region: target.region)
         }
     }

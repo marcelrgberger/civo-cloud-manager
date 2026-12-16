@@ -39,7 +39,7 @@ struct FirewallListView: View {
                         ResourceListRow(
                             icon: "shield",
                             name: fw.name,
-                            subtitle: "\(fw.rulesCountInt) rules",
+                            subtitle: String(localized: "\(fw.rulesCountInt) rules"),
                             index: index
                         )
                     }

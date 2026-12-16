@@ -37,7 +37,7 @@ final class FirewallClosureQueue {
 
     func schedule(firewallId: String, ruleId: String, region: String, closeAt: Date) throws {
         guard !region.isEmpty else { throw CivoAPIError.noRegion }
-        guard !loadFailed else { throw CivoAPIError.networkError("Unable to read saved firewall deadlines") }
+        guard !loadFailed else { throw CivoAPIError.networkError(String(localized: "Unable to read saved firewall deadlines")) }
         let job = FirewallClosureJob(id: UUID(), firewallId: firewallId, ruleId: ruleId, region: region, closeAt: closeAt)
         jobs.append(job)
         do { try persist(jobs) }
@@ -50,7 +50,7 @@ final class FirewallClosureQueue {
     }
 
     func prepare() throws {
-        guard !loadFailed else { throw CivoAPIError.networkError("Unable to read saved firewall deadlines") }
+        guard !loadFailed else { throw CivoAPIError.networkError(String(localized: "Unable to read saved firewall deadlines")) }
         try persist(jobs)
     }
 
@@ -278,7 +278,7 @@ final class AppState {
             launchAtLogin = !launchAtLogin
             AppEnvironment.defaults.set(launchAtLogin, forKey: UDKey.launchAtLogin)
             isRevertingLaunchAtLogin = false
-            self.error = "Launch at login failed: \(error.localizedDescription)"
+            self.error = String(localized: "Launch at login failed: \(error.localizedDescription)")
         }
     }
 
@@ -547,7 +547,7 @@ final class AppState {
         defer { isLoading = false }
 
         guard setupState == .ready else {
-            error = "Setup not complete"
+            error = String(localized: "Setup not complete")
             return
         }
 
@@ -558,7 +558,7 @@ final class AppState {
         } catch let urlError as URLError where urlError.code == .cancelled {
             return
         } catch {
-            self.error = "IP detection failed: \(error.localizedDescription)"
+            self.error = String(localized: "IP detection failed: \(error.localizedDescription)")
             return
         }
 
@@ -653,7 +653,7 @@ final class AppState {
             let result = try await firewallService.closeAllManagedRules(managedFirewalls: enabledFirewalls)
             await forceRefresh()
             if result.failed > 0 {
-                self.error = "Failed to remove \(result.failed) rule\(result.failed == 1 ? "" : "s")"
+                self.error = String(localized: "Failed to remove \(result.failed) rules")
             }
             if !result.listErrors.isEmpty {
                 self.error = ([self.error].compactMap { $0 } + result.listErrors).joined(separator: "\n")
@@ -673,7 +673,7 @@ final class AppState {
             do {
                 currentIP = try await ipDetector.detectIP()
             } catch {
-                self.error = "IP detection failed: \(error.localizedDescription)"
+                self.error = String(localized: "IP detection failed: \(error.localizedDescription)")
                 return
             }
         }

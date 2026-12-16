@@ -88,8 +88,9 @@ struct ClusterListView: View {
                         ResourceListRow(
                             icon: "helm",
                             name: cluster.name,
-                            subtitle: "\(cluster.clusterType ?? "k3s") — \(cluster.numTargetNodes ?? 0) nodes",
+                            subtitle: "\(cluster.clusterType ?? "k3s") — " + String(localized: "\(cluster.numTargetNodes ?? 0) nodes"),
                             status: cluster.status,
+                            statusLabel: CivoInstance.statusLabel(for: cluster.status),
                             index: index
                         )
                     }
