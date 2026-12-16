@@ -21,14 +21,17 @@ struct LoadBalancerListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: vm.selectedLoadBalancer?.id)
         .task { await vm.refresh() }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await creator.beginForm() }
-                } label: {
-                    Label("New Load Balancer", systemImage: "plus")
+            // List only: the detail view brings its own actions.
+            if vm.selectedLoadBalancer == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        Task { await creator.beginForm() }
+                    } label: {
+                        Label("New Load Balancer", systemImage: "plus")
+                    }
+                    .help("New Load Balancer")
+                    .disabled(creator.isSubmitting || creator.form != nil)
                 }
-                .help("New Load Balancer")
-                .disabled(creator.isSubmitting || creator.form != nil)
             }
             ToolbarItem(placement: .automatic) {
                 Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }

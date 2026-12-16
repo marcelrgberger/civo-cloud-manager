@@ -27,16 +27,19 @@ struct VolumeListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: vm.selectedVolume?.id)
         .task { await vm.refresh() }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreatingVolume = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new volume")
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { showCleanupWarning = true } label: {
-                    Label("Cleanup Available", systemImage: "trash.slash")
+            // List only: the detail view brings its own actions.
+            if vm.selectedVolume == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.isCreatingVolume = true } label: { Label("Add", systemImage: "plus") }
+                        .help("Create new volume")
                 }
-                .disabled(vm.unusedVolumes.isEmpty || vm.isLoading)
-                .help("Delete all volumes with status 'available'")
+                ToolbarItem(placement: .automatic) {
+                    Button { showCleanupWarning = true } label: {
+                        Label("Cleanup Available", systemImage: "trash.slash")
+                    }
+                    .disabled(vm.unusedVolumes.isEmpty || vm.isLoading)
+                    .help("Delete all volumes with status 'available'")
+                }
             }
             ToolbarItem(placement: .automatic) {
                 Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
