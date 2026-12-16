@@ -62,3 +62,7 @@ relative links to documents that are not bundled, numerical values, links and co
 `--app '/path/to/Civo Cloud Manager.app'` to verify that all 112 documents are
 actually included in the built app. Swift tests cover language resolution and
 English fallback behavior.
+
+## Product facts for legal generation
+
+[Product-specific inputs and historical verification points](legal/product-profile.md) are maintained in this repository. Shared templates remain in the canonical legal repository.

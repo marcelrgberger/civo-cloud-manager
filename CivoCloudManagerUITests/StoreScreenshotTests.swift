@@ -1,11 +1,11 @@
 import AppKit
 import XCTest
 
-/// Captures the eight store screenshots of one UI language from the demo-data app (see docs/store-screenshots.md).
+/// Captures the ten store screenshots of one UI language from the demo-data app (see docs/store-screenshots.md).
 ///
 /// Environment (set through `TEST_RUNNER_` variables by scripts/capture_store_screenshots.sh):
 /// - `CCM_CAPTURE_LANG`: the UI language folder, for example `de`
-/// - `CCM_CAPTURE_OUT`: the directory that receives `<lang>/NN-<screen>.png`
+/// - `CCM_CAPTURE_OUT`: the directory that receives `<lang>/NN-<screen>.png`, written by the script (see capture())
 /// - `CCM_STRINGS_PATH`: the app's Localizable.xcstrings, to check that the UI really is in that language
 @MainActor
 final class StoreScreenshotTests: XCTestCase {
@@ -19,8 +19,8 @@ final class StoreScreenshotTests: XCTestCase {
     private static let timeout: TimeInterval = 20
 
     private var app: XCUIApplication!
-    private var language = "en"
     private var outputDirectory: URL!
+    private var language = "en"
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -55,16 +55,16 @@ final class StoreScreenshotTests: XCTestCase {
 
     func test02FirewallChange() throws {
         openFirstInstance(named: "web-01")
-        element(AccessibilityID.instanceChangeFirewall).click()
+        wait(for: AccessibilityID.instanceChangeFirewall).click()
         wait(for: AccessibilityID.firewallOption("internal-only")).click()
         try capture("02-firewall-change")
     }
 
     func test03FirewallRules() throws {
         open(section: "firewalls")
-        wait(for: AccessibilityID.firewallRow("web-frontend")).click()
+        clickRow(wait(for: AccessibilityID.firewallRow("web-frontend")))
         wait(for: AccessibilityID.ruleRow(3)).rightClick()
-        app.menuItems.element(boundBy: 0).click()
+        wait(for: AccessibilityID.ruleEdit).click()
         let port = wait(for: AccessibilityID.ruleStartPort)
         port.click()
         port.typeKey("a", modifierFlags: .command)
@@ -83,7 +83,7 @@ final class StoreScreenshotTests: XCTestCase {
 
     func test05KubernetesUpgrade() throws {
         open(section: "clusters")
-        wait(for: AccessibilityID.clusterRow("demo-cluster")).click()
+        clickRow(wait(for: AccessibilityID.clusterRow("demo-cluster")))
         wait(for: AccessibilityID.clusterUpgrade).click()
         wait(for: AccessibilityID.upgradeVersionPicker).click()
         XCTAssertTrue(app.menuItems.element(boundBy: 2).waitForExistence(timeout: Self.timeout), "the version list did not load")
@@ -92,7 +92,7 @@ final class StoreScreenshotTests: XCTestCase {
 
     func test06ReservedIPs() throws {
         open(section: "reservedIPs")
-        wait(for: AccessibilityID.reservedIPRow("ip-spare-a")).click()
+        clickRow(wait(for: AccessibilityID.reservedIPRow("ip-spare-a")))
         wait(for: AccessibilityID.reservedIPAssign).click()
         wait(for: AccessibilityID.reservedIPInstancePicker)
         try capture("06-reserved-ips")
@@ -116,6 +116,26 @@ final class StoreScreenshotTests: XCTestCase {
         try capture("08-billing")
     }
 
+    func test09APIHealth() throws {
+        open(section: "apiHealth")
+        wait(for: AccessibilityID.apiHealthResults)
+        XCTAssertTrue(waitForAbsence(of: AccessibilityID.apiHealthProgress), "the API checks did not finish")
+        try capture("09-api-health")
+    }
+
+    func test10PodLogs() throws {
+        open(section: "clusters")
+        clickRow(wait(for: AccessibilityID.clusterRow("demo-cluster")))
+        let pod = element(AccessibilityID.podRow("checkout-order-processing-api-6c47b998c5-demo1"))
+        XCTAssertTrue(pod.waitForExistence(timeout: Self.timeout), "the Service Pods did not appear")
+        for _ in 0..<20 where !pod.isHittable {
+            window.scroll(byDeltaX: 0, deltaY: -200)
+        }
+        clickRow(pod)
+        wait(for: AccessibilityID.podLogText)
+        try capture("10-pod-logs")
+    }
+
     // MARK: - Navigation
 
     private var window: XCUIElement { app.windows.firstMatch }
@@ -136,13 +156,19 @@ final class StoreScreenshotTests: XCTestCase {
         return XCTWaiter().wait(for: [gone], timeout: Self.timeout) == .completed
     }
 
+    /// Plain-style row buttons only take clicks on drawn content, so the click goes to the row's leading name.
+    private func clickRow(_ row: XCUIElement) {
+        let point = row.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
+        point.click()
+    }
+
     private func open(section: String) {
         wait(for: AccessibilityID.sidebar(section)).click()
     }
 
     private func openFirstInstance(named name: String) {
         open(section: "instances")
-        wait(for: AccessibilityID.instanceRow(name)).click()
+        clickRow(wait(for: AccessibilityID.instanceRow(name)))
     }
 
     // MARK: - Capture
@@ -165,13 +191,17 @@ final class StoreScreenshotTests: XCTestCase {
     private func capture(_ name: String) throws {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(window.frame.size, Self.windowSize, "window size in points")
-        let status = try XCTUnwrap(element(AccessibilityID.demoStatus).value as? String)
-        XCTAssertEqual(status, "unrouted=0 blocked=0", "demo traffic before \(name)")
+        XCTAssertEqual(element(AccessibilityID.demoStatus).label, "unrouted=0 blocked=0", "demo traffic before \(name)")
         XCTAssertFalse(element(AccessibilityID.errorBanner).exists, "an error banner is visible in \(name)")
 
-        let png = window.screenshot().pngRepresentation
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: png))
+        // The runner may not record the screen; scripts/capture_store_screenshots.sh answers the request file
+        // with a screencapture of the app window and puts <name>.png next to it.
+        let png = outputDirectory.appendingPathComponent("\(name).png")
+        try? FileManager.default.removeItem(at: png)
+        try Data().write(to: outputDirectory.appendingPathComponent("\(name).request"))
+        let deadline = Date().addingTimeInterval(15)
+        while !FileManager.default.fileExists(atPath: png.path), Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: png)), "\(name) was not captured")
         XCTAssertEqual(CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh), Self.pixelSize, "pixel size of \(name)")
-        try png.write(to: outputDirectory.appendingPathComponent("\(name).png"))
     }
 }

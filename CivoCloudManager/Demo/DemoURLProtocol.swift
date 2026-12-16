@@ -22,7 +22,7 @@ final class DemoTraffic: @unchecked Sendable {
         }
     }
 
-    /// The accessibility value the UI test reads; it carries counts only, never a path or a header.
+    /// The accessibility label the UI test reads; it carries counts only, never a path or a header.
     var summary: String { "unrouted=\(unrouted) blocked=\(blocked)" }
 }
 
