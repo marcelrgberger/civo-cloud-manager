@@ -20,21 +20,6 @@ struct FirewallListView: View {
         }
         .animation(.spring(duration: 0.3, bounce: 0.1), value: vm.selectedFirewall?.id)
         .task { await vm.refresh() }
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreatingFirewall = true } label: {
-                    Label("Add", systemImage: "plus")
-                }
-                .help("Create new firewall")
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { Task { await vm.refresh() } } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .help("Reload data from API")
-                .disabled(vm.isLoading)
-            }
-        }
         .overlay { SuccessOverlay(isPresented: $vm.showSuccess) }
         .sheet(isPresented: $vm.isCreatingFirewall) {
             CreateFirewallView(vm: vm)
@@ -73,6 +58,22 @@ struct FirewallListView: View {
             if let error = vm.error { ErrorBanner(message: error) }
         }
         .navigationTitle("Firewalls")
+        // Attached to the list only: the detail view brings its own toolbar.
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button { vm.isCreatingFirewall = true } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .help("Create new firewall")
+            }
+            ToolbarItem(placement: .automatic) {
+                Button { Task { await vm.refresh() } } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help("Reload data from API")
+                .disabled(vm.isLoading)
+            }
+        }
         .overlay {
             if vm.isLoading && vm.firewalls.isEmpty { ProgressView("Loading firewalls...") }
         }
