@@ -82,7 +82,7 @@ struct K8sPodDetailView: View {
                 field("Name", pod.name)
                 field("Namespace", pod.namespace)
                 field("UID", pod.metadata.uid)
-                field("Phase", pod.status?.phase)
+                field("Phase", pod.status?.phase.map { K8sPodStatus.phaseLabel(for: $0) })
                 field("Readiness", pod.readiness)
                 field("Created", pod.metadata.creationTimestamp)
                 field("Start time", pod.status?.startTime)

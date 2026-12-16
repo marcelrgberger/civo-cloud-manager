@@ -707,7 +707,7 @@ struct ClusterDetailView: View {
                                 Text(pvc.namespace).font(.caption2).foregroundStyle(.tertiary)
                                 Spacer()
                                 Text(pvc.capacity).font(.caption2.monospaced())
-                                StatusBadge(status: pvc.phase)
+                                StatusBadge(status: pvc.phase, label: K8sPVStatus.phaseLabel(for: pvc.phase))
                             }
                             if let civoId = vm.civoVolumeIdForPVC(pvc) {
                                 HStack(spacing: 4) {
@@ -740,7 +740,7 @@ struct ClusterDetailView: View {
                                     Text(civoId.prefix(8) + "...")
                                         .font(.caption2.monospaced()).foregroundStyle(.tertiary)
                                 }
-                                StatusBadge(status: pv.status?.phase ?? "—")
+                                StatusBadge(status: pv.status?.phase ?? "—", label: K8sPVStatus.phaseLabel(for: pv.status?.phase ?? "—"))
                             }
                         }
                     }
@@ -763,7 +763,7 @@ struct ClusterDetailView: View {
                         Image(systemName: "folder").font(.caption).foregroundStyle(.blue)
                         Text(ns.name).font(.caption.weight(.medium))
                         Spacer()
-                        StatusBadge(status: ns.phase)
+                        StatusBadge(status: ns.phase, label: K8sNamespaceStatus.phaseLabel(for: ns.phase))
                     }
                 }
             }
@@ -807,7 +807,7 @@ struct ClusterDetailView: View {
                             Text(condition.type ?? String(localized: "Unknown"))
                                 .font(.subheadline)
                             Spacer()
-                            StatusBadge(status: condition.status ?? "Unknown")
+                            StatusBadge(status: condition.status ?? "Unknown", label: CivoK8sCondition.statusLabel(for: condition.status))
                         }
                         .padding(.vertical, 2)
                         .modifier(StaggeredAppear(index: index))
