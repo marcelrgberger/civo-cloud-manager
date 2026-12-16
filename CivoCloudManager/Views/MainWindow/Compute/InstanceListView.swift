@@ -28,17 +28,6 @@ struct InstanceListView: View {
                 await vm.refresh()
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreatingInstance = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new instance")
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .help("Reload data from API")
-                    .disabled(vm.isLoading)
-            }
-        }
         .overlay { SuccessOverlay(isPresented: $vm.showSuccess) }
         .sheet(isPresented: $vm.isCreatingInstance) {
             CreateInstanceView(vm: vm).frame(minWidth: 500, minHeight: 400)
@@ -104,6 +93,18 @@ struct InstanceListView: View {
             }
         }
         .navigationTitle("Instances")
+        // Attached to the list only: the detail view brings its own toolbar.
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button { vm.isCreatingInstance = true } label: { Label("Add", systemImage: "plus") }
+                    .help("Create new instance")
+            }
+            ToolbarItem(placement: .automatic) {
+                Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .help("Reload data from API")
+                    .disabled(vm.isLoading)
+            }
+        }
         .overlay { if vm.isLoading && vm.instances.isEmpty { ProgressView("Loading instances...") } }
         .instanceDeleteConfirmation(vm)
         .sheet(isPresented: Binding(get: { credentialsTarget != nil }, set: { if !$0 { credentialsTarget = nil } })) {

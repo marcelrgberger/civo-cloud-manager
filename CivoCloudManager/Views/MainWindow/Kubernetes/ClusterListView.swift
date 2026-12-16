@@ -10,7 +10,7 @@ struct ClusterListView: View {
                 K8sPodDetailView(target: pod, vm: vm)
                     .id(pod)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else if vm.selectedNode != nil && !vm.nodePods.isEmpty {
+            } else if isPodListShown {
                 K8sPodListView(nodeName: vm.selectedNode!.name, vm: vm) {
                     withAnimation(.spring(duration: 0.3, bounce: 0.1)) {
                         vm.nodePods = []
@@ -50,11 +50,15 @@ struct ClusterListView: View {
                     .help("Export kubeconfig as YAML file")
                 }
             }
-            if vm.selectedPod == nil {
+            // List only: the detail views bring their own actions.
+            if vm.selectedCluster == nil && vm.selectedNode == nil && vm.selectedPod == nil {
                 ToolbarItem(placement: .automatic) {
                     Button { vm.isCreating = true } label: { Label("Add", systemImage: "plus") }
                         .help("Create new cluster")
                 }
+            }
+            // The pod list and the pod detail have their own Refresh.
+            if vm.selectedPod == nil && !isPodListShown {
                 ToolbarItem(placement: .automatic) {
                     Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                         .help("Reload data from API")
@@ -66,6 +70,10 @@ struct ClusterListView: View {
         .sheet(isPresented: $vm.isCreating) {
             CreateClusterView(vm: vm).frame(minWidth: 500, minHeight: 400)
         }
+    }
+
+    private var isPodListShown: Bool {
+        vm.selectedNode != nil && !vm.nodePods.isEmpty
     }
 
     private var navigationKey: String {
