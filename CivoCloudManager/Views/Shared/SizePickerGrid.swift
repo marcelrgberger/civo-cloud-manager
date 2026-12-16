@@ -92,7 +92,7 @@ private struct SizeCard: View {
             // Price
             if let rate = CivoCharge.hourlyRate(forSize: size.name) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("$\(rate, specifier: "%.2f")")
+                    Text(rate, format: CivoCharge.hourlyPriceFormat)
                         .font(.system(.title3, design: .rounded).bold())
                         .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     Text("per hr")
@@ -101,7 +101,7 @@ private struct SizeCard: View {
 
                     Spacer()
 
-                    Text("~$\(rate * CivoCharge.hoursPerMonth, specifier: "%.0f")/mo")
+                    Text("~\((rate * CivoCharge.hoursPerMonth).formatted(CivoCharge.monthlyPriceFormat))/mo")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }

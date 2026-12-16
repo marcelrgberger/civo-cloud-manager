@@ -3,6 +3,9 @@ import SwiftUI
 struct QuotaGauge: View {
     let item: QuotaItem
     @State private var animatedPercentage: Double = 0
+    /// Inside the 56 pt ring with its 6 pt stroke; nine monospaced characters at 8 pt take about 43 pt.
+    /// A longer pair, needed only when shortening would make usage and limit read the same, is scaled down.
+    private static let textWidth: CGFloat = 44
 
     var body: some View {
         VStack(spacing: 6) {
@@ -19,9 +22,12 @@ struct QuotaGauge: View {
                     Text("\(Int(animatedPercentage * 100))%")
                         .font(.system(.caption, design: .rounded).weight(.bold))
                         .contentTransition(.numericText())
-                    Text("\(item.usage)/\(item.limit)")
+                    Text(verbatim: QuotaNumberFormat.usage(item.usage, of: item.limit))
                         .font(.system(size: 8, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: Self.textWidth)
                 }
             }
             .frame(width: 56, height: 56)
@@ -38,7 +44,7 @@ struct QuotaGauge: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.label)")
+        .accessibilityLabel(Text(item.label))
         .accessibilityValue("\(item.usage) of \(item.limit) used, \(Int(item.percentage * 100)) percent")
         .onAppear {
             withAnimation(.easeOut(duration: 0.8)) {

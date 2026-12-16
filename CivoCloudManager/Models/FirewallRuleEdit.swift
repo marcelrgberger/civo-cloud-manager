@@ -200,11 +200,32 @@ enum FirewallRuleWarning: Equatable, Sendable {
         case .globalAccess:
             String(localized: "After this change the rule admits traffic from every address on the internet.")
         case .ownAccess:
-            String(localized: "This rule currently admits your own public IP address. After the change you may lose access, for example over SSH.")
+            String(localized: "This rule currently allows connections from your public IP address. After this change you may lose access to the instance.")
         case .blocksOwnAccess:
-            String(localized: "After this change the rule may block your own public IP address, for example over SSH.")
+            String(localized: "After this change the rule may block connections from your public IP address.")
         case .ownAccessUnknown:
             String(localized: "Your public IP address could not be detected, so it is unknown whether this change ends your own access.")
+        }
+    }
+}
+
+// MARK: - Display
+
+/// Localized names of the API's rule values. The API values themselves (`ingress`, `allow`, ...) are sent unchanged.
+enum FirewallRuleTerms {
+    static func direction(_ value: String) -> String {
+        switch value.lowercased() {
+        case "ingress": String(localized: "Ingress")
+        case "egress": String(localized: "Egress")
+        default: value
+        }
+    }
+
+    static func action(_ value: String) -> String {
+        switch value.lowercased() {
+        case "allow": String(localized: "Allow")
+        case "deny": String(localized: "Deny")
+        default: value
         }
     }
 }
