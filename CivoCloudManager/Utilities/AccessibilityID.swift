@@ -9,6 +9,7 @@ enum AccessibilityID {
     static func clusterRow(_ name: String) -> String { "cluster.row.\(name)" }
     static func reservedIPRow(_ name: String) -> String { "reservedIP.row.\(name)" }
     static func size(_ name: String) -> String { "size.\(name)" }
+    static func podRow(_ name: String) -> String { "pod.row.\(name)" }
 
     static let demoStatus = "demo.status"
     static let dashboardQuota = "dashboard.quota"
@@ -17,6 +18,7 @@ enum AccessibilityID {
     static let instanceResize = "instance.resize"
     static let instancesTagFilter = "instances.tagFilter"
     static let resizeCostEstimate = "resize.costEstimate"
+    static let ruleEdit = "rule.edit"
     static let ruleStartPort = "rule.startPort"
     static let ruleChanges = "rule.changes"
     static let clusterUpgrade = "cluster.upgrade"
@@ -26,4 +28,7 @@ enum AccessibilityID {
     static let costsTotal = "costs.total"
     static let costsBreakdown = "costs.breakdown"
     static let errorBanner = "error.banner"
+    static let apiHealthResults = "apiHealth.results"
+    static let apiHealthProgress = "apiHealth.progress"
+    static let podLogText = "pod.logText"
 }

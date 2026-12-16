@@ -26,7 +26,8 @@ extension DemoMode {
         DemoURLProtocol.registerGlobally()
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = NSAppearance(named: .aqua)
-        NSApp.activate()
+        // A plain activate() of a freshly launched app is ignored; the capture needs the window in front.
+        NSApp.activate(ignoringOtherApps: true)
         #endif
     }
 }
@@ -46,7 +47,7 @@ private struct DemoCaptureSupport: ViewModifier {
                         .frame(width: 1, height: 1)
                         .accessibilityElement()
                         .accessibilityIdentifier("demo.status")
-                        .accessibilityValue(DemoTraffic.shared.summary)
+                        .accessibilityLabel(DemoTraffic.shared.summary)
                 }
             }
     }
