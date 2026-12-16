@@ -11,8 +11,12 @@ struct CivoCloudManagerApp: App {
         // Start as menu-bar-only (no Dock icon) — windows promote to .regular when opened
         // NSApp may be nil during init, so defer activation policy to first run loop cycle
         DispatchQueue.main.async {
-            NSApp.setActivationPolicy(.accessory)
-            DemoMode.presentAsRegularApp()
+            if DemoMode.isActive {
+                // Demo mode stays a regular app from the start; the accessory detour keeps it out of the foreground.
+                DemoMode.presentAsRegularApp()
+            } else {
+                NSApp.setActivationPolicy(.accessory)
+            }
         }
     }
 
@@ -26,6 +30,10 @@ struct CivoCloudManagerApp: App {
         } label: {
             Image(systemName: appState.menuBarIcon)
                 .renderingMode(.template)
+                .task {
+                    // Demo mode only: the menu bar label renders at launch, so it opens the captured main window.
+                    if DemoMode.isActive { openWindow(id: "main") }
+                }
         }
         .menuBarExtraStyle(.window)
 
