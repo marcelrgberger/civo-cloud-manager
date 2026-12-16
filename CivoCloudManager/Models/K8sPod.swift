@@ -39,7 +39,7 @@ struct K8sPod: Codable, Identifiable, Sendable {
         let statuses = (status?.initContainerStatuses ?? []) + (status?.containerStatuses ?? [])
         return statuses.compactMap { $0.state?.waiting?.reason }.first
             ?? statuses.compactMap { $0.state?.terminated }.first { ($0.exitCode ?? 0) != 0 }?.description
-            ?? status?.phase ?? String(localized: "Unknown")
+            ?? K8sPodStatus.phaseLabel(for: status?.phase)
     }
 }
 
@@ -51,6 +51,20 @@ struct K8sPodStatus: Codable, Sendable {
     let conditions: [K8sNodeCondition]?
     let containerStatuses: [K8sContainerStatus]?
     let initContainerStatuses: [K8sContainerStatus]?
+}
+
+extension K8sPodStatus {
+    /// The phase as shown to the user; comparisons keep using `phase`. An unlisted phase is shown as Kubernetes sent it.
+    static func phaseLabel(for phase: String?) -> String {
+        switch phase {
+        case "Pending": String(localized: "Pending")
+        case "Running": String(localized: "Running")
+        case "Succeeded": String(localized: "Succeeded")
+        case "Failed": String(localized: "Failed")
+        case let phase? where phase != "Unknown": phase
+        default: String(localized: "Unknown")
+        }
+    }
 }
 
 struct K8sContainerStatus: Codable, Identifiable, Sendable {

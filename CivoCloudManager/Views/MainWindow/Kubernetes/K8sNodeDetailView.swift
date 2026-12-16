@@ -43,7 +43,9 @@ struct K8sNodeDetailView: View {
             Spacer()
             if let conditions = node.status?.conditions,
                let ready = conditions.first(where: { $0.type == "Ready" }) {
-                StatusBadge(status: ready.status == "True" ? "Ready" : "NotReady")
+                let isReady = ready.status == "True"
+                StatusBadge(status: isReady ? "Ready" : "NotReady",
+                            label: isReady ? String(localized: "Ready") : String(localized: "Not ready"))
             }
         }
         .opacity(appeared ? 1 : 0)

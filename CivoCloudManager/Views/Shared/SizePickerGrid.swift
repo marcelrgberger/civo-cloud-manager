@@ -84,9 +84,9 @@ private struct SizeCard: View {
         VStack(alignment: .leading, spacing: 6) {
             // Specs row
             HStack(spacing: 12) {
-                specChip("\(size.effectiveCpu ?? 0) vCPU")
+                specChip(String(localized: "\(size.effectiveCpu ?? 0) vCPU"))
                 specChip(ramDisplay)
-                specChip("\(size.effectiveDisk ?? 0) GB NVMe")
+                specChip(String(localized: "\(size.effectiveDisk ?? 0) GB NVMe"))
             }
 
             // Price
@@ -120,7 +120,7 @@ private struct SizeCard: View {
 
     private var ramDisplay: String {
         guard let ram = size.effectiveRam else { return "0" }
-        return ram >= 1024 ? "\(ram / 1024) GB RAM" : "\(ram) MB RAM"
+        return ram >= 1024 ? String(localized: "\(ram / 1024) GB RAM") : String(localized: "\(ram) MB RAM")
     }
 
     private func specChip(_ text: String) -> some View {

@@ -94,10 +94,10 @@ struct VolumeListView: View {
     }
 
     private func attachmentLabel(_ vol: CivoVolume) -> String {
-        if vol.instanceId != nil { return "attached to instance" }
-        if vol.clusterId != nil { return "attached to cluster" }
+        if vol.instanceId != nil { return String(localized: "attached to instance") }
+        if vol.clusterId != nil { return String(localized: "attached to cluster") }
         if let mp = vol.mountpoint, !mp.isEmpty { return mp }
-        return "available"
+        return String(localized: "available")
     }
 }
 
@@ -118,7 +118,7 @@ struct CleanupAvailableVolumesSheet: View {
                 .font(.title2.bold())
 
             VStack(spacing: 8) {
-                Text("This will permanently delete \(vm.unusedVolumes.count) volume\(vm.unusedVolumes.count == 1 ? "" : "s") with status \"available\":")
+                Text("This will permanently delete \(vm.unusedVolumes.count) volumes with status \"available\":")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
 

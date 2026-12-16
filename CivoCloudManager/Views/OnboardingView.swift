@@ -354,7 +354,7 @@ struct OnboardingView: View {
 
             let selectedCount = firewallSelections.values.filter { $0 }.count
             Text(
-                "Managing \(selectedCount) firewall\(selectedCount == 1 ? "" : "s"). You can change settings anytime from the menu bar."
+                "Managing \(selectedCount) firewalls. You can change settings anytime from the menu bar."
             )
             .multilineTextAlignment(.center)
             .foregroundStyle(.secondary)
@@ -425,7 +425,7 @@ struct OnboardingView: View {
         defer { isChecking = false }
 
         guard !apiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty else {
-            validationError = "Please enter an API key."
+            validationError = String(localized: "Please enter an API key.")
             return
         }
 
@@ -437,7 +437,7 @@ struct OnboardingView: View {
             // Save anyway — could be network issue, user gets clear errors later
             apiKeyValid = true
             CivoConfig.shared.apiKey = apiKeyInput
-            validationError = "Could not verify online. Saved — will retry on use."
+            validationError = String(localized: "Could not verify online. Saved — will retry on use.")
         }
     }
 

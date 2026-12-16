@@ -157,7 +157,7 @@ struct ObjectStoreBrowserView: View {
         }
         .contextMenu(forSelectionType: String.self) { selected in
             if !selected.isEmpty {
-                Button("Download \(selected.count == 1 ? "Item" : "\(selected.count) Items")") {
+                Button("Download \(selected.count) Items") {
                     startDownload(selected)
                 }
             }

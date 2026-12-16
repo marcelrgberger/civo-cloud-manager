@@ -68,3 +68,19 @@ struct K8sPVClaimRef: Codable, Sendable {
 struct K8sPVStatus: Codable, Sendable {
     let phase: String?
 }
+
+extension K8sPVStatus {
+    /// The phase of a volume or volume claim as shown to the user; comparisons keep using `phase`.
+    /// An unlisted phase is shown as Kubernetes sent it.
+    static func phaseLabel(for phase: String) -> String {
+        switch phase {
+        case "Pending": String(localized: "Pending")
+        case "Available": String(localized: "Available")
+        case "Bound": String(localized: "Bound")
+        case "Released": String(localized: "Released")
+        case "Lost": String(localized: "Lost")
+        case "Failed": String(localized: "Failed")
+        default: phase
+        }
+    }
+}

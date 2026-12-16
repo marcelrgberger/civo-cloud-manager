@@ -67,7 +67,11 @@ struct LoadBalancerListView: View {
                         ResourceListRow(
                             icon: "arrow.triangle.branch",
                             name: lb.name,
-                            subtitle: "\(lb.algorithm ?? "—") — \(lb.publicIp ?? "no public IP") — \(lb.backendList.count) backends",
+                            subtitle: [
+                                lb.algorithm ?? "—",
+                                lb.publicIp ?? String(localized: "no public IP"),
+                                String(localized: "\(lb.backendList.count) backends"),
+                            ].joined(separator: " — "),
                             status: lb.state,
                             index: index
                         )
