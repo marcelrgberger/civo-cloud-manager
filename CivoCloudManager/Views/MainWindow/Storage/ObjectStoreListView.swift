@@ -13,6 +13,12 @@ struct ObjectStoreListView: View {
         return "list"
     }
 
+    /// Same condition as the browser branch in `body`.
+    private var isBrowserShown: Bool {
+        guard let store = vm.browsingObjectStore else { return false }
+        return vm.canUseCredentials(for: store) && vm.credentialForStore(store) != nil
+    }
+
     var body: some View {
         Group {
             if let store = vm.browsingObjectStore, vm.canUseCredentials(for: store), let cred = vm.credentialForStore(store) {
@@ -46,14 +52,20 @@ struct ObjectStoreListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: navigationKey)
         .task { await vm.refresh() }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreatingObjectStore = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new object store")
+            // List only: the detail view brings its own actions.
+            if !isBrowserShown && vm.selectedObjectStore == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.isCreatingObjectStore = true } label: { Label("Add", systemImage: "plus") }
+                        .help("Create new object store")
+                }
             }
-            ToolbarItem(placement: .automatic) {
-                Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .help("Reload data from API")
-                    .disabled(vm.isLoading || vm.operationGate.isBusy)
+            // The browser has its own Refresh.
+            if !isBrowserShown {
+                ToolbarItem(placement: .automatic) {
+                    Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                        .help("Reload data from API")
+                        .disabled(vm.isLoading || vm.operationGate.isBusy)
+                }
             }
         }
         .overlay { SuccessOverlay(isPresented: $vm.showSuccess) }
@@ -99,7 +111,7 @@ struct ObjectStoreListView: View {
                         ResourceListRow(
                             icon: "tray.2",
                             name: store.name,
-                            subtitle: "\(store.maxSizeDisplay) max — \(store.objectstoreEndpoint ?? "")",
+                            subtitle: String(localized: "\(store.maxSizeDisplay) max") + " — \(store.objectstoreEndpoint ?? "")",
                             status: store.status,
                             index: index
                         )
@@ -223,7 +235,7 @@ struct ObjectStoreListView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(vault.name)
                                     .fontWeight(.medium)
-                                Text("\(vault.maxSizeDisplay) max — \(vm.pausedStores.count) paused store\(vm.pausedStores.count == 1 ? "" : "s")")
+                                Text(String(localized: "\(vault.maxSizeDisplay) max") + " — " + String(localized: "\(vm.pausedStores.count) paused stores"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

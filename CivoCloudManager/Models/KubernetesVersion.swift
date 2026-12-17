@@ -23,6 +23,9 @@ struct CivoKubernetesVersion: Decodable, Equatable, Identifiable, Sendable {
 
     var number: KubernetesVersionNumber? { KubernetesVersionNumber(version) }
 
+    /// Civo's label, or the listed version in the same spelling. Display only; `version` is what is sent.
+    var displayText: String { KubernetesVersionNumber.displayText(label ?? version) }
+
     init(version: String, flatVersion: String?, label: String?, type: String?, isDefault: Bool?, clusterType: String?) {
         self.version = version
         self.flatVersion = flatVersion
@@ -112,6 +115,19 @@ struct KubernetesVersionNumber: Equatable, Sendable {
         compare(to: other) == .orderedDescending
     }
 
+    /// Civo's label spelling of offered versions, `v1.30.6+k3s1`.
+    var displayText: String {
+        let core = "v\(major).\(minor).\(patch)"
+        guard let distribution else { return core }
+        return "\(core)+\(distribution)\(build)"
+    }
+
+    /// `version` in the spelling of Civo's offered versions, so a cluster's `1.29.6-k3s1` reads `v1.29.6+k3s1`.
+    /// Display only: what is sent to Civo stays as listed. An unknown format is shown as reported.
+    static func displayText(_ version: String) -> String {
+        KubernetesVersionNumber(version)?.displayText ?? version
+    }
+
     /// `1.20.0`: exactly three plain numbers.
     private static func core(_ text: Substring) -> (Int, Int, Int)? {
         let numbers = text.split(separator: ".", omittingEmptySubsequences: false).map(number)
@@ -174,13 +190,13 @@ enum KubernetesUpgradeError: Error, Equatable {
         case .upgradeInProgress:
             String(localized: "The cluster is not on its desired version yet. An upgrade is still running.")
         case .upgradeAlreadyRequested(let version):
-            String(localized: "An upgrade to \(version) was already requested. Wait until the cluster reports this version.")
+            String(localized: "An upgrade to \(KubernetesVersionNumber.displayText(version)) was already requested. Wait until the cluster reports this version.")
         case .clusterChanged:
             String(localized: "The cluster version changed in the meantime, so nothing was sent. Check the current version and try again.")
         case .clusterRemoved:
             String(localized: "The cluster no longer exists, so nothing was sent.")
         case .targetUnavailable(let version):
-            String(localized: "Civo no longer offers \(version) as an upgrade for this cluster, so nothing was sent.")
+            String(localized: "Civo no longer offers \(KubernetesVersionNumber.displayText(version)) as an upgrade for this cluster, so nothing was sent.")
         }
     }
 }

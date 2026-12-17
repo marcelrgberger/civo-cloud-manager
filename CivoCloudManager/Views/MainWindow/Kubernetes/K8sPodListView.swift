@@ -86,7 +86,7 @@ struct K8sPodListView: View {
 
             Spacer()
 
-            StatusBadge(status: pod.status?.phase ?? "Unknown")
+            StatusBadge(status: pod.status?.phase ?? "Unknown", label: K8sPodStatus.phaseLabel(for: pod.status?.phase))
         }
         .padding(.vertical, 4)
         .modifier(StaggeredAppear(index: index))

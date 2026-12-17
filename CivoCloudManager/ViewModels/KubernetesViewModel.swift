@@ -488,7 +488,7 @@ final class KubernetesViewModel {
     private func reconnectIfNeeded() async {
         guard !isReconnecting, let clusterId = selectedCluster?.id else { return }
         isReconnecting = true
-        k8sError = "Reconnecting..."
+        k8sError = String(localized: "Reconnecting...")
         Log.info("K8s connection lost, attempting reconnect")
         await connectToCluster(clusterId)
         isReconnecting = false

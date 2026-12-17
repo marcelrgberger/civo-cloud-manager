@@ -59,22 +59,22 @@ final class DashboardViewModel {
         async let networks = networkService.listNetworks()
 
         do { clusterCount = try await clusters.completeItems().count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Kubernetes: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Kubernetes")): \(msg)") }
         }
         do { databaseCount = try await databases.completeItems().count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Databases: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Databases")): \(msg)") }
         }
         do { volumeCount = try await volumes.count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Volumes: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Volumes")): \(msg)") }
         }
         do { objectStoreCount = try await objectStores.completeItems().count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Object Stores: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Object Stores")): \(msg)") }
         }
         do { loadBalancerCount = try await loadBalancers.count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Load Balancers: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Load Balancers")): \(msg)") }
         }
         do { networkCount = try await networks.count } catch {
-            if let msg = CivoAPIError.userMessage(error) { warnings.append("Networks: \(msg)") }
+            if let msg = CivoAPIError.userMessage(error) { warnings.append("\(String(localized: "Networks")): \(msg)") }
         }
     }
 
@@ -86,12 +86,12 @@ final class DashboardViewModel {
     }
 
     struct QuotaWarning: Identifiable, Sendable {
-        let field: String
+        let field: LocalizedStringResource
         let usage: Int
         let limit: Int
         let level: QuotaWarningLevel
 
-        var id: String { field }
+        var id: String { field.key }
 
         var percentage: Double {
             guard limit > 0 else { return 0 }
@@ -102,7 +102,7 @@ final class DashboardViewModel {
     var quotaWarnings: [QuotaWarning] {
         guard let quota else { return [] }
 
-        let pairs: [(String, Int, Int)] = [
+        let pairs: [(LocalizedStringResource, Int, Int)] = [
             ("Instances", quota.instanceCountUsage, quota.instanceCountLimit),
             ("CPU Cores", quota.cpuCoreUsage, quota.cpuCoreLimit),
             ("RAM (MB)", quota.ramMbUsage, quota.ramMbLimit),

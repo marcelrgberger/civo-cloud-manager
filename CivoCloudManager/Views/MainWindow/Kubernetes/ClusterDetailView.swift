@@ -158,7 +158,7 @@ struct ClusterDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if let version = cluster.kubernetesVersion ?? cluster.version {
-                        Text(version)
+                        Text(verbatim: KubernetesVersionNumber.displayText(version))
                             .font(.caption.monospaced())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -166,11 +166,11 @@ struct ClusterDetailView: View {
                             .clipShape(Capsule())
                     }
                     if let requestedVersion {
-                        Label("Upgrade to \(requestedVersion) requested", systemImage: "clock.arrow.circlepath")
+                        Label("Upgrade to \(KubernetesVersionNumber.displayText(requestedVersion)) requested", systemImage: "clock.arrow.circlepath")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else if let available = cluster.upgradeAvailableTo, !available.isEmpty {
-                        Text("Upgrade available: \(available)")
+                        Text("Upgrade available: \(KubernetesVersionNumber.displayText(available))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -185,7 +185,7 @@ struct ClusterDetailView: View {
             .accessibilityIdentifier(AccessibilityID.clusterUpgrade)
             .help("Upgrade this cluster to a newer Kubernetes version")
             .disabled(upgrades.session != nil || upgrades.isSending)
-            StatusBadge(status: cluster.status)
+            StatusBadge(status: cluster.status, label: CivoInstance.statusLabel(for: cluster.status))
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -10)
@@ -268,11 +268,11 @@ struct ClusterDetailView: View {
     private func liveMetricsRow(_ metrics: K8sClusterMetrics) -> some View {
         HStack(spacing: 16) {
             liveGauge("CPU", percent: metrics.cpuPercent,
-                      detail: String(format: "%.1f / %.1f cores", metrics.cpuUsage, metrics.cpuCapacity),
+                      detail: String(localized: "\(String(format: "%.1f / %.1f", metrics.cpuUsage, metrics.cpuCapacity)) cores"),
                       color: metrics.cpuPercent > 0.8 ? .red : metrics.cpuPercent > 0.6 ? .orange : .blue, index: 0,
                       history: vm.cpuHistory)
             liveGauge("Memory", percent: metrics.memoryPercent,
-                      detail: String(format: "%.0f / %.0f MB", metrics.memoryUsageMB, metrics.memoryCapacityMB),
+                      detail: String(localized: "\(String(format: "%.0f / %.0f", metrics.memoryUsageMB, metrics.memoryCapacityMB)) MB"),
                       color: metrics.memoryPercent > 0.8 ? .red : metrics.memoryPercent > 0.6 ? .orange : .purple, index: 1,
                       history: vm.memoryHistory)
             statCard("Pods", value: "\(metrics.podCount)/\(metrics.podCapacity)", icon: "square.grid.2x2",
@@ -363,10 +363,10 @@ struct ClusterDetailView: View {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let date = formatter.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return iso }
         let interval = Date().timeIntervalSince(date)
-        if interval < 60 { return "\(Int(interval))s ago" }
-        if interval < 3600 { return "\(Int(interval / 60))m ago" }
-        if interval < 86400 { return "\(Int(interval / 3600))h ago" }
-        return "\(Int(interval / 86400))d ago"
+        if interval < 60 { return String(localized: "\(Int(interval))s ago") }
+        if interval < 3600 { return String(localized: "\(Int(interval / 60))m ago") }
+        if interval < 86400 { return String(localized: "\(Int(interval / 3600))h ago") }
+        return String(localized: "\(Int(interval / 86400))d ago")
     }
 
     // MARK: - Workloads
@@ -641,7 +641,7 @@ struct ClusterDetailView: View {
                                     Text(cm.name).font(.caption.weight(.medium))
                                     Text(cm.namespace).font(.caption2).foregroundStyle(.tertiary)
                                     Spacer()
-                                    Text("\(cm.dataEntries.count) key\(cm.dataEntries.count == 1 ? "" : "s")")
+                                    Text("\(cm.dataEntries.count) keys")
                                         .font(.caption2.monospaced()).foregroundStyle(.secondary)
                                 }
                                 if !cm.dataEntries.isEmpty {
@@ -678,7 +678,7 @@ struct ClusterDetailView: View {
                                     .font(.caption2)
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(.yellow.opacity(0.1)).clipShape(Capsule())
-                                Text("\(secret.dataKeys.count) key\(secret.dataKeys.count == 1 ? "" : "s")")
+                                Text("\(secret.dataKeys.count) keys")
                                     .font(.caption2.monospaced()).foregroundStyle(.secondary)
                             }
                         }
@@ -707,7 +707,7 @@ struct ClusterDetailView: View {
                                 Text(pvc.namespace).font(.caption2).foregroundStyle(.tertiary)
                                 Spacer()
                                 Text(pvc.capacity).font(.caption2.monospaced())
-                                StatusBadge(status: pvc.phase)
+                                StatusBadge(status: pvc.phase, label: K8sPVStatus.phaseLabel(for: pvc.phase))
                             }
                             if let civoId = vm.civoVolumeIdForPVC(pvc) {
                                 HStack(spacing: 4) {
@@ -740,7 +740,7 @@ struct ClusterDetailView: View {
                                     Text(civoId.prefix(8) + "...")
                                         .font(.caption2.monospaced()).foregroundStyle(.tertiary)
                                 }
-                                StatusBadge(status: pv.status?.phase ?? "—")
+                                StatusBadge(status: pv.status?.phase ?? "—", label: K8sPVStatus.phaseLabel(for: pv.status?.phase ?? "—"))
                             }
                         }
                     }
@@ -763,7 +763,7 @@ struct ClusterDetailView: View {
                         Image(systemName: "folder").font(.caption).foregroundStyle(.blue)
                         Text(ns.name).font(.caption.weight(.medium))
                         Spacer()
-                        StatusBadge(status: ns.phase)
+                        StatusBadge(status: ns.phase, label: K8sNamespaceStatus.phaseLabel(for: ns.phase))
                     }
                 }
             }
@@ -804,10 +804,10 @@ struct ClusterDetailView: View {
                         HStack {
                             Image(systemName: condition.isHealthy ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundStyle(condition.isHealthy ? .green : .red)
-                            Text(condition.type ?? "Unknown")
+                            Text(condition.type ?? String(localized: "Unknown"))
                                 .font(.subheadline)
                             Spacer()
-                            StatusBadge(status: condition.status ?? "Unknown")
+                            StatusBadge(status: condition.status ?? "Unknown", label: CivoK8sCondition.statusLabel(for: condition.status))
                         }
                         .padding(.vertical, 2)
                         .modifier(StaggeredAppear(index: index))
@@ -841,7 +841,7 @@ struct ClusterDetailView: View {
                                     Text(pool.id)
                                         .font(.subheadline.weight(.medium))
                                         .lineLimit(1)
-                                    Text("\(pool.count ?? 0) node(s) — \(pool.size ?? "unknown")")
+                                    Text("\(pool.count ?? 0) node(s) — \(pool.size ?? String(localized: "Unknown"))")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -1054,7 +1054,7 @@ struct ClusterDetailView: View {
                             Image(systemName: "app.badge.checkmark")
                                 .foregroundStyle(.purple)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(app.name ?? app.application ?? "Unknown")
+                                Text(app.name ?? app.application ?? String(localized: "Unknown"))
                                     .font(.subheadline.weight(.medium))
                                 if let version = app.version {
                                     Text(app.planLabel.map { "\(version) - \($0)" } ?? version)

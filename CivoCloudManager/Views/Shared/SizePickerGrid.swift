@@ -84,15 +84,15 @@ private struct SizeCard: View {
         VStack(alignment: .leading, spacing: 6) {
             // Specs row
             HStack(spacing: 12) {
-                specChip("\(size.effectiveCpu ?? 0) vCPU")
+                specChip(String(localized: "\(size.effectiveCpu ?? 0) vCPU"))
                 specChip(ramDisplay)
-                specChip("\(size.effectiveDisk ?? 0) GB NVMe")
+                specChip(String(localized: "\(size.effectiveDisk ?? 0) GB NVMe"))
             }
 
             // Price
             if let rate = CivoCharge.hourlyRate(forSize: size.name) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("$\(rate, specifier: "%.2f")")
+                    Text(rate, format: CivoCharge.hourlyPriceFormat)
                         .font(.system(.title3, design: .rounded).bold())
                         .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     Text("per hr")
@@ -101,7 +101,7 @@ private struct SizeCard: View {
 
                     Spacer()
 
-                    Text("~$\(rate * CivoCharge.hoursPerMonth, specifier: "%.0f")/mo")
+                    Text("~\((rate * CivoCharge.hoursPerMonth).formatted(CivoCharge.monthlyPriceFormat))/mo")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -120,7 +120,7 @@ private struct SizeCard: View {
 
     private var ramDisplay: String {
         guard let ram = size.effectiveRam else { return "0" }
-        return ram >= 1024 ? "\(ram / 1024) GB RAM" : "\(ram) MB RAM"
+        return ram >= 1024 ? String(localized: "\(ram / 1024) GB RAM") : String(localized: "\(ram) MB RAM")
     }
 
     private func specChip(_ text: String) -> some View {

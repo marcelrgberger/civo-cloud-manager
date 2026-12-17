@@ -69,7 +69,7 @@ struct RateEditorView: View {
         .frame(width: 600, height: 500)
     }
 
-    private func friendlyName(for code: String) -> String {
+    private func friendlyName(for code: String) -> LocalizedStringKey {
         if code.contains("database") { return "Database" }
         if code.contains("kube") && code.contains("perf") { return "K8s Performance" }
         if code.contains("kube") && code.contains("cpu") { return "K8s CPU Optimized" }
