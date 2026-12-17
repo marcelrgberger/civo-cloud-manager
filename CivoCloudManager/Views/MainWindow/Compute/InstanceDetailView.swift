@@ -108,7 +108,7 @@ struct InstanceDetailView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            StatusBadge(status: instance.status ?? "Unknown")
+            StatusBadge(status: instance.status ?? "Unknown", label: CivoInstance.statusLabel(for: instance.status))
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -10)
@@ -117,8 +117,8 @@ struct InstanceDetailView: View {
     private var specsRow: some View {
         HStack(spacing: 16) {
             specCard("CPU", value: instance.cpuCores.map { "\($0)" } ?? "—", unit: String(localized: "cores"), icon: "cpu", color: .blue, index: 0)
-            specCard("RAM", value: instance.ramMb.map { "\($0)" } ?? "—", unit: "MB", icon: "memorychip", color: .purple, index: 1)
-            specCard("Disk", value: instance.diskGb.map { "\($0)" } ?? "—", unit: "GB", icon: "externaldrive", color: .orange, index: 2)
+            specCard("RAM", value: instance.ramMb.map { "\($0)" } ?? "—", unit: String(localized: "MB"), icon: "memorychip", color: .purple, index: 1)
+            specCard("Disk", value: instance.diskGb.map { "\($0)" } ?? "—", unit: String(localized: "GB"), icon: "externaldrive", color: .orange, index: 2)
         }
     }
 
@@ -179,7 +179,7 @@ struct InstanceDetailView: View {
                         }
                     } else {
                         HStack {
-                            Text(instance.reverseDns ?? "Not set")
+                            Text(instance.reverseDns ?? String(localized: "Not set"))
                                 .font(.subheadline)
                                 .foregroundStyle(instance.reverseDns != nil ? .primary : .tertiary)
                             if let target = vm.consoleTarget(for: instance) {
@@ -435,7 +435,7 @@ struct InstanceDetailView: View {
         VStack(spacing: 16) {
             Text("Resize Instance")
                 .font(.title2.bold())
-            Text("Select a new size. Instance will be rebooted.")
+            Text("Select a new size. The instance will restart.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -450,7 +450,7 @@ struct InstanceDetailView: View {
                 Button("Cancel") { vm.cancelConfirmation() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Resize...") { confirmingResize = true }
+                Button("Resize…") { confirmingResize = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(selectedResizeSize == nil)
                     .keyboardShortcut(.defaultAction)
@@ -537,18 +537,37 @@ struct InstanceDetailView: View {
     }
 
     private func resizeCostRow(_ estimate: ResizeCostEstimate) -> some View {
-        let rate = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2...4))
-        let hourly = rate.sign(strategy: .always())
-        let monthly = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2)).sign(strategy: .always())
+        let text = resizeCostText(estimate)
         return Label {
-            Text("Estimate: \(estimate.currentHourly.formatted(rate)) to \(estimate.newHourly.formatted(rate)) per hour, a change of \(estimate.hourlyDifference.formatted(hourly)) per hour and \(estimate.monthlyDifference.formatted(monthly)) per month (730 hours)")
+            Text(text.visible)
         } icon: {
             Image(systemName: "dollarsign.circle")
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(text.spoken))
         .accessibilityIdentifier(AccessibilityID.resizeCostEstimate)
+    }
+
+    /// The shown text uses "/hr" and "/month"; VoiceOver gets the same figures in words.
+    private func resizeCostText(_ estimate: ResizeCostEstimate) -> (visible: String, spoken: String) {
+        let hourlyFormat = CivoCharge.hourlyPriceFormat.sign(strategy: .always())
+        let monthlyFormat = CivoCharge.costFormat.sign(strategy: .always())
+        let hourly = estimate.hourlyDifference.formatted(hourlyFormat)
+        let monthly = estimate.monthlyDifference.formatted(monthlyFormat)
+        switch estimate.direction {
+        case .increase:
+            return (String(localized: "Estimated increase: \(hourly)/hr, about \(monthly)/month (730 hours)"),
+                    String(localized: "Estimated increase: \(hourly) per hour, about \(monthly) per month, based on 730 hours"))
+        case .decrease:
+            return (String(localized: "Estimated change: \(hourly)/hr, about \(monthly)/month (730 hours)"),
+                    String(localized: "Estimated change: \(hourly) per hour, about \(monthly) per month, based on 730 hours"))
+        case .unchanged:
+            let text = String(localized: "No change in the estimated cost")
+            return (text, text)
+        }
     }
 
     private func passwordRow(_ password: String) -> some View {

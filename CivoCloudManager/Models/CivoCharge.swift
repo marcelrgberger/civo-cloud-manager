@@ -62,6 +62,34 @@ struct CivoCharge: Codable, Identifiable, Sendable {
     /// Hours in the estimated month used for every monthly cost shown.
     static let hoursPerMonth = 730.0
 
+    /// Decimal places an hourly rate is shown with.
+    static let hourlyPriceFractionDigits = 4
+    /// One locale-correct USD format for hourly rates, so a size card and a cost estimate show a price alike.
+    /// Rounds like `displayedHourlyRate(_:)`, so a value computed from shown rates matches what is shown.
+    static let hourlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD")
+        .precision(.fractionLength(2...hourlyPriceFractionDigits))
+        .rounded(rule: .toNearestOrAwayFromZero)
+
+    /// The decimal value a `Double` stands for, from its shortest decimal representation.
+    static func decimal(_ value: Double) -> Decimal {
+        Decimal(string: "\(value)", locale: Locale(identifier: "en_US_POSIX")) ?? Decimal(value)
+    }
+
+    /// An hourly rate rounded to the decimals it is shown with.
+    /// Rounds in `Decimal` from the shortest decimal representation of the value, so a boundary such as
+    /// 0.00015 rounds to 0.0002 exactly as the currency format shows it (in binary `Double` it is
+    /// 0.00014999…, and multiplying by 10,000 would round it down to 0.0001).
+    static func displayedHourlyRate(_ rate: Double) -> Double {
+        var value = decimal(rate)
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &value, hourlyPriceFractionDigits, .plain)
+        return Double("\(rounded)") ?? NSDecimalNumber(decimal: rounded).doubleValue
+    }
+    /// Whole dollars, for a rough monthly figure.
+    static let monthlyPriceFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(0))
+    /// Dollars and cents, for the spent and projected costs in the cost view.
+    static let costFormat = FloatingPointFormatStyle<Double>.Currency(code: "USD").precision(.fractionLength(2))
+
     /// The hourly rate of a size such as `g3.small`, matched exactly or by a rate key containing the
     /// size name. nil when no positive rate is known, so a missing rate never reads as $0.
     static func hourlyRate(forSize sizeName: String, in rates: [String: Double] = hourlyRates) -> Double? {
@@ -128,6 +156,21 @@ struct CivoCharge: Codable, Identifiable, Sendable {
         if code.contains("ip") { return "IP Address" }
         if code.contains("snapshot") { return "Snapshot" }
         return "Other"
+    }
+
+    /// The localized name of a `resourceType`, which itself stays an English grouping key.
+    static func displayName(ofResourceType type: String) -> String {
+        switch type {
+        case "Database": String(localized: "Database")
+        case "Load Balancer": String(localized: "Load Balancer")
+        case "Kubernetes": String(localized: "Kubernetes")
+        case "Instance": String(localized: "Instance")
+        case "Volume": String(localized: "Volume")
+        case "Object Store": String(localized: "Object Store")
+        case "IP Address": String(localized: "IP Address")
+        case "Snapshot": String(localized: "Snapshot")
+        default: String(localized: "Other")
+        }
     }
 
     var icon: String {

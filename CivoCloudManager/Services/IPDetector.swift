@@ -10,15 +10,15 @@ enum IPDetectorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noIPReturned:
-            return "No IP address returned"
+            return String(localized: "No IP address returned")
         case .invalidIP(let ip):
-            return "Invalid IP address: \(ip)"
+            return String(localized: "Invalid IP address: \(ip)")
         case .allProvidersFailed:
-            return "All IP detection providers failed"
+            return String(localized: "All IP detection providers failed")
         case .privateIP(let ip):
-            return "Detected private IP (\(ip)), not usable for firewall rules. Connect to a public network."
+            return String(localized: "Detected private IP (\(ip)), not usable for firewall rules. Connect to a public network.")
         case .ipv6NotSupported(let ip):
-            return "IPv6 address detected (\(ip)). Civo firewall rules require IPv4. Connect to an IPv4 network."
+            return String(localized: "IPv6 address detected (\(ip)). Civo firewall rules require IPv4. Connect to an IPv4 network.")
         }
     }
 }

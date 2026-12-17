@@ -11,14 +11,14 @@ struct VolumeDetailView: View {
     private var attachedTo: String {
         if let instanceId = volume.instanceId {
             if let instance = instances.first(where: { $0.id == instanceId }) {
-                return "Instance: \(instance.name)"
+                return String(localized: "Instance: \(instance.name)")
             }
-            return "Instance: \(instanceId)"
+            return String(localized: "Instance: \(instanceId)")
         }
         if let clusterId = volume.clusterId {
-            return "Kubernetes Cluster: \(clusterId)"
+            return String(localized: "Kubernetes Cluster: \(clusterId)")
         }
-        return "Not attached"
+        return String(localized: "Not attached")
     }
 
     private var attachmentIcon: String {

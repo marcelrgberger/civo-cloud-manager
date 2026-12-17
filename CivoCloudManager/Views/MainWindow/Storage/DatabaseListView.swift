@@ -21,9 +21,12 @@ struct DatabaseListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: vm.selectedDatabase?.id)
         .task { await vm.refresh() }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreating = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new database")
+            // List only: the detail view brings its own actions.
+            if vm.selectedDatabase == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.isCreating = true } label: { Label("Add", systemImage: "plus") }
+                        .help("Create new database")
+                }
             }
             ToolbarItem(placement: .automatic) {
                 Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }

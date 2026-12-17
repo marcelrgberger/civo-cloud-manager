@@ -143,3 +143,14 @@ struct K8sNamespace: Codable, Identifiable, Sendable {
 struct K8sNamespaceStatus: Codable, Sendable {
     let phase: String?
 }
+
+extension K8sNamespaceStatus {
+    /// The phase as shown to the user. An unlisted phase is shown as Kubernetes sent it.
+    static func phaseLabel(for phase: String) -> String {
+        switch phase {
+        case "Active": String(localized: "Active")
+        case "Terminating": String(localized: "Terminating")
+        default: phase
+        }
+    }
+}

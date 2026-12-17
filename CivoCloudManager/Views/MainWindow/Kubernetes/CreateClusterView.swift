@@ -27,7 +27,7 @@ struct CreateClusterView: View {
                 Picker("Kubernetes Version", selection: $kubernetesVersion) {
                     Text("Civo default").tag("")
                     ForEach(vm.availableVersions) { version in
-                        Text(version.label ?? version.version).tag(version.version)
+                        Text(verbatim: version.displayText).tag(version.version)
                     }
                 }
             } footer: {
@@ -131,7 +131,7 @@ struct CreateClusterView: View {
             return String(localized: "The list of versions could not be loaded, so Civo installs its default version.")
         }
         if let civoDefault = vm.availableVersions.first(where: { $0.isDefault == true }) {
-            return String(localized: "Civo default sends no version, so Civo installs the version it marks as default, currently \(civoDefault.label ?? civoDefault.version).")
+            return String(localized: "Civo default sends no version, so Civo installs the version it marks as default, currently \(civoDefault.displayText).")
         }
         return String(localized: "Civo default sends no version, so Civo installs its default version.")
     }

@@ -126,6 +126,17 @@ struct CivoK8sCondition: Codable, Identifiable, Sendable {
 
     var isHealthy: Bool { status?.lowercased() == "true" }
 
+    /// The status as shown to the user; comparisons keep using `status`. An unlisted status is shown as Civo sent it.
+    static func statusLabel(for status: String?) -> String {
+        guard let status else { return String(localized: "Unknown") }
+        return switch status.lowercased() {
+        case "true": String(localized: "True")
+        case "false": String(localized: "False")
+        case "unknown": String(localized: "Unknown")
+        default: status
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
         case type, status
         case lastTransitionTime = "last_transition_time"

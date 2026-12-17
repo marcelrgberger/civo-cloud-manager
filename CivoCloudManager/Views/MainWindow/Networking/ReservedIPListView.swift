@@ -22,10 +22,13 @@ struct ReservedIPListView: View {
         .task { await vm.refresh() }
         .safeAreaInset(edge: .top) { banners }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.begin(.reserve) } label: { Label("Reserve IP...", systemImage: "plus") }
-                    .help("Reserve IP...")
-                    .disabled(vm.context == nil || controller.request != nil || controller.isSending)
+            // List only: the detail view brings its own actions.
+            if vm.selectedID == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.begin(.reserve) } label: { Label("Reserve IP...", systemImage: "plus") }
+                        .help("Reserve IP...")
+                        .disabled(vm.context == nil || controller.request != nil || controller.isSending)
+                }
             }
             ToolbarItem(placement: .automatic) {
                 Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }

@@ -33,26 +33,26 @@ enum CivoAPIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noAPIKey:
-            return "No Civo API key configured. Add your API key in Settings."
+            return String(localized: "No Civo API key configured. Add your API key in Settings.")
         case .noRegion:
-            return "No region selected. Choose a region in Settings."
+            return String(localized: "No region selected. Choose a region in Settings.")
         case .httpError(let code, let message):
             switch code {
             case 401:
-                return "Authentication failed. Check your API key in Settings."
+                return String(localized: "Authentication failed. Check your API key in Settings.")
             case 403:
-                return "Access denied. Your API key may not have permission for this action."
+                return String(localized: "Access denied. Your API key may not have permission for this action.")
             case 404:
-                return "Resource not found. It may have been deleted."
+                return String(localized: "Resource not found. It may have been deleted.")
             case 429:
-                return "Rate limit exceeded. Please wait a moment and try again."
+                return String(localized: "Rate limit exceeded. Please wait a moment and try again.")
             case 500...599:
-                return "Civo is experiencing issues (HTTP \(code)). Please try again in a few minutes. Check status.civo.com for updates."
+                return String(localized: "Civo is experiencing issues (HTTP \(code)). Please try again in a few minutes. Check status.civo.com for updates.")
             default:
-                return "API error (\(code)): \(message)"
+                return String(localized: "API error (\(code)): \(message)")
             }
         case .decodingError(let detail):
-            return "Failed to parse API response: \(detail)"
+            return String(localized: "Failed to parse API response: \(detail)")
         case .cancelled:
             return ""  // Empty = suppress in UI
         case .incompleteList(let detail):
@@ -64,12 +64,12 @@ enum CivoAPIError: LocalizedError {
                 return ""  // Empty = suppress in UI
             }
             if detail.contains("offline") || detail.contains("not connected") {
-                return "No internet connection. Check your network and try again."
+                return String(localized: "No internet connection. Check your network and try again.")
             }
             if detail.contains("timed out") {
-                return "Request timed out. The Civo API may be slow. Try again."
+                return String(localized: "Request timed out. The Civo API may be slow. Try again.")
             }
-            return "Network error: \(detail)"
+            return String(localized: "Network error: \(detail)")
         }
     }
 }

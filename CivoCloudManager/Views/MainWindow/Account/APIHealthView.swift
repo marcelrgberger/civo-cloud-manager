@@ -118,7 +118,7 @@ struct APIHealthView: View {
             }
             .fixedSize()
             .frame(minWidth: 115, alignment: .leading)
-            Text(result.durationMilliseconds.map { "\($0) ms" } ?? "—")
+            Text(result.durationMilliseconds.map { String(localized: "\($0) ms") } ?? "—")
                 .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 76, alignment: .trailing)
                 .help("Elapsed time for the request and response validation.")

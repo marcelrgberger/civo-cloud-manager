@@ -15,7 +15,7 @@ struct ExportView: View {
     @State private var exportDone = false
     @Environment(\.dismiss) private var dismiss
 
-    private let resourceTypes = [
+    private let resourceTypes: [(String, LocalizedStringKey)] = [
         ("instances", "Instances"),
         ("sshKeys", "SSH Keys"),
         ("clusters", "Kubernetes Clusters"),
@@ -130,7 +130,7 @@ struct ExportView: View {
         redactSecrets(&export)
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: export, options: [.prettyPrinted, .sortedKeys]) else {
-            exportError = "Failed to serialize export data"
+            exportError = String(localized: "Failed to serialize export data")
             return
         }
 
@@ -143,7 +143,7 @@ struct ExportView: View {
             NSWorkspace.shared.activateFileViewerSelecting([tempURL])
             exportDone = true
         } catch {
-            exportError = "Failed to write file: \(error.localizedDescription)"
+            exportError = String(localized: "Failed to write file: \(error.localizedDescription)")
         }
     }
 
