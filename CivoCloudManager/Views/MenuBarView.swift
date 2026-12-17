@@ -101,10 +101,10 @@ struct MenuBarView: View {
 
     private var setupMessage: String {
         switch state.setupState {
-        case .checking: return "Checking setup..."
-        case .needsAPIKey: return "API key not configured.\nOpen setup to add your Civo API key."
-        case .needsRegion: return "No region selected.\nOpen setup to choose a region."
-        case .needsFirewallSelection: return "No firewalls configured.\nOpen setup to select firewalls."
+        case .checking: return String(localized: "Checking setup...")
+        case .needsAPIKey: return String(localized: "API key not configured.\nOpen setup to add your Civo API key.")
+        case .needsRegion: return String(localized: "No region selected.\nOpen setup to choose a region.")
+        case .needsFirewallSelection: return String(localized: "No firewalls configured.\nOpen setup to select firewalls.")
         case .ready: return ""
         }
     }
@@ -195,7 +195,7 @@ struct MenuBarView: View {
                 Text(fw.managed.name)
                     .font(.subheadline.weight(.medium))
                 HStack(spacing: 4) {
-                    Text(verbatim: "Port \(fw.managed.port)")
+                    Text("Port \(String(fw.managed.port))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let remaining = state.remainingMinutes(for: fw) {
@@ -525,11 +525,11 @@ enum FirewallDuration: CaseIterable, Hashable {
 
     var label: String {
         switch self {
-        case .fifteenMinutes: return "15 min"
-        case .thirtyMinutes: return "30 min"
-        case .oneHour: return "1 hour"
-        case .twoHours: return "2 hours"
-        case .unlimited: return "Unlimited"
+        case .fifteenMinutes: return String(localized: "15 min")
+        case .thirtyMinutes: return String(localized: "30 min")
+        case .oneHour: return String(localized: "1 hour")
+        case .twoHours: return String(localized: "2 hours")
+        case .unlimited: return String(localized: "Unlimited")
         }
     }
 

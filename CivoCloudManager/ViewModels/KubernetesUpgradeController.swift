@@ -87,7 +87,7 @@ final class KubernetesUpgradeController {
         notificationCenter: NotificationCenter = .default,
         recordActivity: @escaping @MainActor (KubernetesUpgradeTarget, String) -> Void = { target, version in
             ActivityLog.shared.log(
-                "Requested Kubernetes upgrade to %@", detail: version,
+                "Requested Kubernetes upgrade to %@", detail: KubernetesVersionNumber.displayText(version),
                 resourceType: "Kubernetes", resourceName: target.clusterName, resourceId: target.clusterId
             )
         }
@@ -275,11 +275,11 @@ final class KubernetesUpgradeController {
     }
 
     static func acceptedMessage(for target: KubernetesUpgradeTarget, version: String) -> String {
-        String(localized: "Civo accepted the upgrade of \"\(target.clusterName)\" from \(target.fromVersion) to \(version). The upgrade runs on Civo's side and is not finished yet; the status shown here updates when you refresh.")
+        String(localized: "Civo accepted the upgrade of \"\(target.clusterName)\" from \(KubernetesVersionNumber.displayText(target.fromVersion)) to \(KubernetesVersionNumber.displayText(version)). The upgrade runs on Civo's side and is not finished yet; the status shown here updates when you refresh.")
     }
 
     static func unreadableAnswerMessage(for target: KubernetesUpgradeTarget, version: String) -> String {
-        String(localized: "Civo accepted the upgrade of \"\(target.clusterName)\" to \(version), but its answer could not be read. Refresh to see the status of the cluster.")
+        String(localized: "Civo accepted the upgrade of \"\(target.clusterName)\" to \(KubernetesVersionNumber.displayText(version)), but its answer could not be read. Refresh to see the status of the cluster.")
     }
 
     static func unknownResultMessage(for target: KubernetesUpgradeTarget) -> String {

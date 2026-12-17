@@ -39,3 +39,23 @@ struct CivoInstance: Codable, Identifiable, Sendable {
         case sshKeyId = "ssh_key_id"
     }
 }
+
+extension CivoInstance {
+    /// The status as shown in badges, upper-cased like Civo's own values ("ACTIVE"). Only the shown text is
+    /// translated; comparisons and filters keep using `status`. A status not listed here is shown as Civo sent it.
+    static func statusLabel(for status: String?, bundle: Bundle = .main) -> String {
+        guard let status else { return String(localized: "Unknown", bundle: bundle) }
+        let label: String? = switch status.uppercased() {
+        case "ACTIVE": String(localized: "Active", bundle: bundle)
+        case "BUILDING": String(localized: "Building", bundle: bundle)
+        case "SHUTOFF": String(localized: "Shutoff", bundle: bundle)
+        case "REBOOTING": String(localized: "Rebooting", bundle: bundle)
+        case "RESCUE": String(localized: "Rescue", bundle: bundle)
+        case "DELETING": String(localized: "Deleting", bundle: bundle)
+        case "ERROR": String(localized: "Error", bundle: bundle)
+        case "SUSPENDED": String(localized: "Suspended", bundle: bundle)
+        default: nil
+        }
+        return label?.localizedUppercase ?? status
+    }
+}

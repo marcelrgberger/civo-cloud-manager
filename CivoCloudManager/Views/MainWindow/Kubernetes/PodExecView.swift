@@ -51,7 +51,7 @@ struct PodExecView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            StatusBadge(status: pod.status?.phase ?? "Unknown")
+            StatusBadge(status: pod.status?.phase ?? "Unknown", label: K8sPodStatus.phaseLabel(for: pod.status?.phase))
         }
         .padding(12)
         .background(.quaternary.opacity(0.3))

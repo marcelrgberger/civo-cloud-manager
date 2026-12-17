@@ -34,7 +34,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: cluster.id,
                 name: cluster.name,
-                type: "Kubernetes",
+                type: String(localized: "Kubernetes"),
                 icon: SidebarSection.clusters.icon,
                 iconColor: SidebarSection.clusters.iconColor,
                 section: .clusters
@@ -45,7 +45,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: instance.id,
                 name: instance.name,
-                type: "Instance",
+                type: String(localized: "Instance"),
                 icon: SidebarSection.instances.icon,
                 iconColor: SidebarSection.instances.iconColor,
                 section: .instances
@@ -56,7 +56,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: database.id,
                 name: database.name,
-                type: "Database",
+                type: String(localized: "Database"),
                 icon: SidebarSection.databases.icon,
                 iconColor: SidebarSection.databases.iconColor,
                 section: .databases
@@ -67,7 +67,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: firewall.id,
                 name: firewall.name,
-                type: "Firewall",
+                type: String(localized: "Firewall"),
                 icon: SidebarSection.firewalls.icon,
                 iconColor: SidebarSection.firewalls.iconColor,
                 section: .firewalls
@@ -78,7 +78,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: network.id,
                 name: network.name ?? network.id,
-                type: "Network",
+                type: String(localized: "Network"),
                 icon: SidebarSection.networks.icon,
                 iconColor: SidebarSection.networks.iconColor,
                 section: .networks
@@ -89,7 +89,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: lb.id,
                 name: lb.name,
-                type: "Load Balancer",
+                type: String(localized: "Load Balancer"),
                 icon: SidebarSection.loadBalancers.icon,
                 iconColor: SidebarSection.loadBalancers.iconColor,
                 section: .loadBalancers
@@ -100,7 +100,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: volume.id,
                 name: volume.name,
-                type: "Volume",
+                type: String(localized: "Volume"),
                 icon: SidebarSection.volumes.icon,
                 iconColor: SidebarSection.volumes.iconColor,
                 section: .volumes
@@ -111,7 +111,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: store.id,
                 name: store.name,
-                type: "Object Store",
+                type: String(localized: "Object Store"),
                 icon: SidebarSection.objectStores.icon,
                 iconColor: SidebarSection.objectStores.iconColor,
                 section: .objectStores
@@ -122,7 +122,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: domain.id,
                 name: domain.name,
-                type: "Domain",
+                type: String(localized: "Domain"),
                 icon: SidebarSection.domains.icon,
                 iconColor: SidebarSection.domains.iconColor,
                 section: .domains
@@ -133,7 +133,7 @@ struct QuickSearchView: View {
             matches.append(SearchResult(
                 id: key.id,
                 name: key.name,
-                type: "SSH Key",
+                type: String(localized: "SSH Key"),
                 icon: SidebarSection.sshKeys.icon,
                 iconColor: SidebarSection.sshKeys.iconColor,
                 section: .sshKeys

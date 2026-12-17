@@ -13,7 +13,7 @@ struct NetworkListView: View {
                     ResourceListRow(
                         icon: "point.3.connected.trianglepath.dotted",
                         name: net.displayName,
-                        subtitle: "Region: \(net.region ?? "—")\(net.isDefault == true ? " — Default" : "")",
+                        subtitle: String(localized: "Region: \(net.region ?? "—")") + (net.isDefault == true ? " — " + String(localized: "Default") : ""),
                         status: net.status,
                         index: index
                     )

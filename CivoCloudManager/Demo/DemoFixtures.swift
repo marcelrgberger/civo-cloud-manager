@@ -19,6 +19,11 @@ enum DemoFixtures {
         String(format: "%08x-0000-4000-8000-%012x", kind, number)
     }
 
+    /// A label a user would have typed in the app's language, so German screenshots show German demo data.
+    private static func demoLabel(_ english: String, german: String) -> String {
+        Bundle.main.preferredLocalizations.first == "de" ? german : english
+    }
+
     static func page(_ items: [[String: Any]]) -> [String: Any] {
         ["page": 1, "per_page": max(items.count, 20), "pages": 1, "items": items]
     }
@@ -152,7 +157,7 @@ enum DemoFixtures {
             rule(1, "HTTPS", "tcp", ports: ("443", "443"), "0.0.0.0/0"),
             rule(2, "HTTP", "tcp", ports: ("80", "80"), "0.0.0.0/0"),
             rule(3, "SSH office", "tcp", ports: ("22", "22"), "198.51.100.0/24"),
-            rule(4, "Admin console", "tcp", ports: ("8443", "8443"), "203.0.113.0/24"),
+            rule(4, demoLabel("Admin console", german: "Admin-Konsole"), "tcp", ports: ("8443", "8443"), "203.0.113.0/24"),
             rule(5, "Metrics", "tcp", ports: ("9100", "9100"), "192.0.2.0/24"),
             rule(6, "Cluster API", "tcp", ports: ("6443", "6443"), "192.0.2.0/24"),
             rule(7, "Service ports", "tcp", ports: ("30000", "32767"), "10.0.0.0/16"),

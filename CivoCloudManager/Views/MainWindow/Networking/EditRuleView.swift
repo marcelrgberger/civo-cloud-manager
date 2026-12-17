@@ -42,11 +42,11 @@ struct EditRuleView: View {
                 TextField("CIDR", text: $draft.cidr)
                     .help("e.g. 0.0.0.0/0 for all, or 10.0.0.1/32 for single IP")
                 Picker("Direction", selection: $draft.direction) {
-                    ForEach(FirewallRuleDraft.directions, id: \.self) { Text(verbatim: $0) }
+                    ForEach(FirewallRuleDraft.directions, id: \.self) { Text(verbatim: FirewallRuleTerms.direction($0)) }
                 }
                 TextField("Label (optional)", text: $draft.label)
                 LabeledContent("Action") {
-                    Text(verbatim: original.action ?? "-")
+                    Text(verbatim: original.action.map(FirewallRuleTerms.action) ?? "-")
                 }
                 .help("Civo does not allow changing the action of an existing rule.")
             }
@@ -67,8 +67,8 @@ struct EditRuleView: View {
                         ForEach(changes, id: \.field) { change in
                             GridRow {
                                 Text(Self.title(of: change.field))
-                                comparisonValue(change.before)
-                                comparisonValue(change.after)
+                                comparisonValue(Self.display(change.before, of: change.field))
+                                comparisonValue(Self.display(change.after, of: change.field))
                                     .fontWeight(.medium)
                             }
                         }
@@ -129,6 +129,10 @@ struct EditRuleView: View {
             }
         }
         .textSelection(.enabled)
+    }
+
+    private static func display(_ value: String, of field: FirewallRuleChange.Field) -> String {
+        field == .direction ? FirewallRuleTerms.direction(value) : value
     }
 
     private static func title(of field: FirewallRuleChange.Field) -> LocalizedStringKey {

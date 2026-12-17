@@ -27,16 +27,19 @@ struct VolumeListView: View {
         .animation(.spring(duration: 0.3, bounce: 0.1), value: vm.selectedVolume?.id)
         .task { await vm.refresh() }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button { vm.isCreatingVolume = true } label: { Label("Add", systemImage: "plus") }
-                    .help("Create new volume")
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { showCleanupWarning = true } label: {
-                    Label("Cleanup Available", systemImage: "trash.slash")
+            // List only: the detail view brings its own actions.
+            if vm.selectedVolume == nil {
+                ToolbarItem(placement: .automatic) {
+                    Button { vm.isCreatingVolume = true } label: { Label("Add", systemImage: "plus") }
+                        .help("Create new volume")
                 }
-                .disabled(vm.unusedVolumes.isEmpty || vm.isLoading)
-                .help("Delete all volumes with status 'available'")
+                ToolbarItem(placement: .automatic) {
+                    Button { showCleanupWarning = true } label: {
+                        Label("Cleanup Available", systemImage: "trash.slash")
+                    }
+                    .disabled(vm.unusedVolumes.isEmpty || vm.isLoading)
+                    .help("Delete all volumes with status 'available'")
+                }
             }
             ToolbarItem(placement: .automatic) {
                 Button { Task { await vm.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
@@ -94,10 +97,10 @@ struct VolumeListView: View {
     }
 
     private func attachmentLabel(_ vol: CivoVolume) -> String {
-        if vol.instanceId != nil { return "attached to instance" }
-        if vol.clusterId != nil { return "attached to cluster" }
+        if vol.instanceId != nil { return String(localized: "attached to instance") }
+        if vol.clusterId != nil { return String(localized: "attached to cluster") }
         if let mp = vol.mountpoint, !mp.isEmpty { return mp }
-        return "available"
+        return String(localized: "available")
     }
 }
 
@@ -118,7 +121,7 @@ struct CleanupAvailableVolumesSheet: View {
                 .font(.title2.bold())
 
             VStack(spacing: 8) {
-                Text("This will permanently delete \(vm.unusedVolumes.count) volume\(vm.unusedVolumes.count == 1 ? "" : "s") with status \"available\":")
+                Text("This will permanently delete \(vm.unusedVolumes.count) volumes with status \"available\":")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
 

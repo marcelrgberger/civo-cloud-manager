@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct DeleteConfirmationSheet: View {
-    let resourceType: String
+    let resourceType: LocalizedStringResource
     let resourceName: String
     let onConfirm: () -> Void
     let onCancel: () -> Void
